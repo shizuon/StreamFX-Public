@@ -57,7 +57,7 @@ jobs:
             7z x "$v.zip" "-osdk/$v" -bso0
             if (!(Test-Path "sdk/$v/bin/64bit/obs64.exe")) { throw "Missing OBS $v" }
           }
-          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DVERSION=$env:STREAMFX_VERSION `
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 "-DVERSION=$env:STREAMFX_VERSION" `
             -DOBS_SOURCE_DIR:PATH=sdk/obs "-DOBS_RUNTIME_DIR:PATH=sdk/$env:OBS_VERSION/bin/64bit" `
             -DDepsPath:PATH=sdk/deps -DQt_DIR:PATH=sdk/qt -DTARGET_X86_64_V2_EX=OFF -DTARGET_X86_64_V2=OFF
       - name: Prepare OBS and SDK for Apple Silicon
