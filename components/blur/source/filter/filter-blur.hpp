@@ -34,8 +34,6 @@ namespace streamfx::filter::blur {
 
 		// Input
 		std::shared_ptr<streamfx::obs::gs::rendertarget> _source_rt;
-		std::shared_ptr<streamfx::obs::gs::texture>      _source_texture;
-		bool                                             _source_rendered;
 
 		// Rendering
 		std::shared_ptr<streamfx::obs::gs::texture>      _output_texture;

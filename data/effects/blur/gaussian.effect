@@ -4,16 +4,35 @@
 
 #include "common.effect"
 
-//------------------------------------------------------------------------------
-// Uniforms
-//------------------------------------------------------------------------------
-// This shader requires that pSize is the number of samples, not the size of the
-// kernel. That way oversampling can be performed, which is much more accurate than
-
-//------------------------------------------------------------------------------
-// Defines
-//------------------------------------------------------------------------------
 #define MAX_SAMPLES 128u
+
+float4 PSResize(VertexInformation vtx) : TARGET {
+	return pImage.Sample(LinearClampSampler, vtx.uv);
+}
+
+technique Resize {
+	pass {
+		vertex_shader = VSDefault(vtx);
+		pixel_shader  = PSResize(vtx);
+	}
+}
+
+// Four bilinear samples average all sixteen texels of a 4x4 block.
+float4 PSDownsample4(VertexInformation vtx) : TARGET {
+	float2 d = pImageTexel;
+	float2 e = float2(d.x, -d.y);
+	return (pImage.Sample(LinearClampSampler, vtx.uv + d)
+	      + pImage.Sample(LinearClampSampler, vtx.uv - d)
+	      + pImage.Sample(LinearClampSampler, vtx.uv + e)
+	      + pImage.Sample(LinearClampSampler, vtx.uv - e)) * 0.25;
+}
+
+technique Downsample4 {
+	pass {
+		vertex_shader = VSDefault(vtx);
+		pixel_shader  = PSDownsample4(vtx);
+	}
+}
 
 //------------------------------------------------------------------------------
 // Technique: Directional / Area

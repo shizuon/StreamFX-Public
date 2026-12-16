@@ -121,7 +121,7 @@ static std::map<std::string, local_blur_subtype_t> list_of_subtypes = {
 	{"zoom", {::streamfx::gfx::blur::type::Zoom, S_BLUR_SUBTYPE_ZOOM}},
 };
 
-blur_instance::blur_instance(obs_data_t* settings, obs_source_t* self) : obs::source_instance(settings, self), _gfx_util(::streamfx::gfx::util::get()), _source_rendered(false), _output_rendered(false)
+blur_instance::blur_instance(obs_data_t* settings, obs_source_t* self) : obs::source_instance(settings, self), _gfx_util(::streamfx::gfx::util::get()), _output_rendered(false)
 {
 	{
 		auto gctx = streamfx::obs::gs::context();
@@ -360,7 +360,6 @@ void blur_instance::video_tick(float)
 		}
 	}
 
-	_source_rendered = false;
 	_output_rendered = false;
 }
 
@@ -382,64 +381,32 @@ void blur_instance::video_render(gs_effect_t* effect)
 	streamfx::obs::gs::debug_marker gdmp{streamfx::obs::gs::debug_color_source, "Blur '%s'", obs_source_get_name(_self)};
 #endif
 
-	if (!_source_rendered) {
-		// Source To Texture
+	if (!_output_rendered) {
+		// Cache the upstream draw directly. Asking OBS to process another
+		// texture here would copy the full capture before downsampling it.
+		const bool previous_srgb = gs_framebuffer_srgb_enabled();
+		gs_enable_framebuffer_srgb(false);
 		{
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
 			streamfx::obs::gs::debug_marker gdm{streamfx::obs::gs::debug_color_cache, "Cache"};
 #endif
-
-			if (obs_source_process_filter_begin(this->_self, GS_RGBA, OBS_ALLOW_DIRECT_RENDERING)) {
-				{
-					auto op = this->_source_rt->render(baseW, baseH);
-
-					gs_blend_state_push();
-					gs_reset_blend_state();
-					gs_enable_blending(false);
-					gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-
-					gs_set_cull_mode(GS_NEITHER);
-					gs_enable_color(true, true, true, true);
-
-					gs_enable_depth_test(false);
-					gs_depth_function(GS_ALWAYS);
-
-					gs_enable_stencil_test(false);
-					gs_enable_stencil_write(false);
-					gs_stencil_function(GS_STENCIL_BOTH, GS_ALWAYS);
-					gs_stencil_op(GS_STENCIL_BOTH, GS_KEEP, GS_KEEP, GS_KEEP);
-
-					// Orthographic Camera and clear RenderTarget.
-					gs_ortho(0, static_cast<float>(baseW), 0, static_cast<float>(baseH), -1., 1.);
-					//gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH, &black, 0, 0);
-
-					// Render
-					obs_source_process_filter_end(this->_self, defaultEffect, baseW, baseH);
-
-					gs_blend_state_pop();
-				}
-
-				_source_texture = this->_source_rt->get_texture();
-				if (!_source_texture) {
-					obs_source_skip_video_filter(this->_self);
-					return;
-				}
-			} else {
-				obs_source_skip_video_filter(this->_self);
-				return;
-			}
+			auto op = _source_rt->render(baseW, baseH);
+			gs_blend_state_push();
+			gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+			vec4 clear{};
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.f, 0);
+			gs_ortho(0.f, float(baseW), 0.f, float(baseH), -100.f, 100.f);
+			obs_source_skip_video_filter(_self);
+			gs_blend_state_pop();
 		}
 
-		_source_rendered = true;
-	}
-
-	if (!_output_rendered) {
+		const auto source = _source_rt->get_texture();
 		{
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
 			streamfx::obs::gs::debug_marker gdm{streamfx::obs::gs::debug_color_convert, "Blur"};
 #endif
 
-			_blur->set_input(_source_texture);
+			_blur->set_input(source);
 			_output_texture = _blur->render();
 		}
 
@@ -510,7 +477,7 @@ void blur_instance::video_render(gs_effect_t* effect)
 				this->_mask.source.texture = this->_mask.source.source_texture->render(source_width, source_height);
 			}
 
-			apply_mask_parameters(_effect_mask, _source_texture->get_object(), _output_texture->get_object());
+			apply_mask_parameters(_effect_mask, source->get_object(), _output_texture->get_object());
 
 			try {
 				auto op = this->_output_rt->render(baseW, baseH);
@@ -522,17 +489,20 @@ void blur_instance::video_render(gs_effect_t* effect)
 				}
 			} catch (const std::exception&) {
 				gs_blend_state_pop();
+				gs_enable_framebuffer_srgb(previous_srgb);
 				obs_source_skip_video_filter(this->_self);
 				return;
 			}
 			gs_blend_state_pop();
 
 			if (!(_output_texture = this->_output_rt->get_texture())) {
+				gs_enable_framebuffer_srgb(previous_srgb);
 				obs_source_skip_video_filter(this->_self);
 				return;
 			}
 		}
 
+		gs_enable_framebuffer_srgb(previous_srgb);
 		_output_rendered = true;
 	}
 
@@ -553,18 +523,13 @@ void blur_instance::video_render(gs_effect_t* effect)
 		gs_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_ZERO, GS_ZERO);
 
 		gs_effect_t* finalEffect = effect ? effect : defaultEffect;
-		const char*  technique   = "Draw";
-
-		gs_eparam_t* param = gs_effect_get_param_by_name(finalEffect, "image");
-		if (!param) {
+		if (!gs_effect_get_param_by_name(finalEffect, "image")) {
 			DLOG_ERROR("<filter-blur:%s> Failed to set image param.", obs_source_get_name(this->_self));
 			obs_source_skip_video_filter(_self);
 			return;
-		} else {
-			gs_effect_set_texture(param, _output_texture->get_object());
 		}
-		while (gs_effect_loop(finalEffect, technique)) {
-			gs_draw_sprite(_output_texture->get_object(), 0, baseW, baseH);
+		while (gs_effect_loop(finalEffect, "Draw")) {
+			obs_source_draw(_output_texture->get_object(), 0, 0, baseW, baseH, false);
 		}
 	}
 }
@@ -573,7 +538,7 @@ blur_factory::blur_factory()
 {
 	_info.id           = S_PREFIX "filter-blur";
 	_info.type         = OBS_SOURCE_TYPE_FILTER;
-	_info.output_flags = OBS_SOURCE_VIDEO;
+	_info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_SRGB;
 
 	support_size(false);
 	finish_setup();

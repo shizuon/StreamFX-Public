@@ -16,7 +16,7 @@ env:
   OBS_VERSION: 33.0.3
   OBS_BETA: 33.1.0-beta1
   OBS_DEPS: 2026-10-23
-  STREAMFX_VERSION: 0.12.1
+  STREAMFX_VERSION: 0.12.2
 
 jobs:
   build:

@@ -67,9 +67,9 @@ SysTrayEnabled=false
 [General]
 Name=Smoke
 [Video]
-BaseCX=128
+BaseCX=256
 BaseCY=128
-OutputCX=128
+OutputCX=256
 OutputCY=128
 FPSCommon=30
 ColorFormat=I420
@@ -99,7 +99,7 @@ FilePath=$($evidence.Replace('\', '/'))
         $null = $start.Environment.Remove($key)
     }
     $obs = [Diagnostics.Process]::Start($start)
-    $failure = "Failed to initialize video|Failed to load core OBS modules|Failed to create source '(Red|Half width)'|" +
+    $failure = "Failed to initialize video|Failed to load core OBS modules|Failed to create source '(Red|Half width|Gaussian)'|" +
         '\[Lua: windows-smoke\.lua\] (Error|Failed)|\[StreamFX\] (Initializer threw|Finalizer threw|Unexpected exception)|' +
         'gs_samplerstate_destroy: called while not in a graphics context|missing (vertex|pixel) shader!'
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
@@ -125,14 +125,20 @@ FilePath=$($evidence.Replace('\', '/'))
     Add-Type -AssemblyName System.Drawing
     $bitmap = [Drawing.Bitmap]::new($frame.FullName)
     try {
-        if ($bitmap.Width -ne 128 -or $bitmap.Height -ne 128) { throw "Unexpected screenshot dimensions $($bitmap.Size)" }
-        # A 50% X scale leaves the red center and clears both sides of the source.
-        foreach ($x in @(8, 30, 33, 64, 94, 97, 120)) {
-            $pixel = $bitmap.GetPixel($x, 64)
-            $isInside = $x -ge 32 -and $x -lt 96
-            if (($isInside -and $pixel.R -lt 230) -or (-not $isInside -and $pixel.R -gt 20) -or
-                $pixel.G -gt 20 -or $pixel.B -gt 20) {
-                throw "Unexpected 3D Transform pixel at ($x, 64): $pixel"
+        if ($bitmap.Width -ne 256 -or $bitmap.Height -ne 128) { throw "Unexpected screenshot dimensions $($bitmap.Size)" }
+        # The upper half has hard edges. The lower half has Gaussian falloff
+        # on both sides with the same midtone in the center.
+        $positions = 6, 40, 62, 65, 88, 128, 168, 190, 193, 216, 250
+        $sharp = 0, 0, 0, 128, 128, 128, 128, 128, 0, 0, 0
+        $blurred = 0, 21, 62, 68, 110, 128, 107, 66, 60, 18, 0
+        for ($i = 0; $i -lt $positions.Count; $i++) {
+            $x = $positions[$i]
+            foreach ($y in 32, 96) {
+                $expected = if ($y -eq 32) { $sharp[$i] } else { $blurred[$i] }
+                $pixel = $bitmap.GetPixel($x, $y)
+                if ([Math]::Abs($pixel.R - $expected) -gt 4 -or $pixel.G -gt 4 -or $pixel.B -gt 4) {
+                    throw "Unexpected pixel at ($x, $y): $pixel, expected red $expected"
+                }
             }
         }
     } finally {
@@ -159,7 +165,7 @@ FilePath=$($evidence.Replace('\', '/'))
     }
     Select-String -LiteralPath $log.FullName -Pattern 'Loading up D3D11 on adapter|StreamFX smoke:|\[StreamFX\] (Loaded|Unloaded) Version|Number of memory leaks' |
         ForEach-Object { Write-Host $_.Line }
-    Write-Host "OBS rendered the half-width red source using $expectedDll and exited cleanly."
+    Write-Host "OBS rendered 3D Transform and masked Gaussian 25 using $expectedDll and exited cleanly."
 } catch {
     Get-ChildItem -LiteralPath $logs -Filter '*.txt' -ErrorAction SilentlyContinue |
         ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 100 }

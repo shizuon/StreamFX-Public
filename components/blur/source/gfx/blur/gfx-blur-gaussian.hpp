@@ -30,7 +30,7 @@ namespace streamfx::gfx {
 
 			std::shared_ptr<streamfx::gfx::util> get_gfx_util();
 
-			void bind_kernel(std::size_t width);
+			void bind_kernel(std::size_t width, bool reduced = false);
 		};
 
 		class gaussian_factory : public ::streamfx::gfx::blur::ifactory {

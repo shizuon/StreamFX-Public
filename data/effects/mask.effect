@@ -78,28 +78,28 @@ float RegionFeathered(float2 uv) {
 float4 PSRegion(VertDataOut v_out) : TARGET {
 	float alpha = Region(v_out.uv);
 	float4 orig = image_orig.Sample(pointSampler, v_out.uv);
-	float4 blur = image_blur.Sample(pointSampler, v_out.uv);
+	float4 blur = image_blur.Sample(linearSampler, v_out.uv);
 	return lerp(orig, blur, alpha);
 }
 
 float4 PSRegionInverted(VertDataOut v_out) : TARGET {
 	float alpha = 1.0 - Region(v_out.uv);
 	float4 orig = image_orig.Sample(pointSampler, v_out.uv);
-	float4 blur = image_blur.Sample(pointSampler, v_out.uv);
+	float4 blur = image_blur.Sample(linearSampler, v_out.uv);
 	return lerp(orig, blur, alpha);
 }
 
 float4 PSRegionFeather(VertDataOut v_out) : TARGET {
 	float alpha = RegionFeathered(v_out.uv);
 	float4 orig = image_orig.Sample(pointSampler, v_out.uv);
-	float4 blur = image_blur.Sample(pointSampler, v_out.uv);
+	float4 blur = image_blur.Sample(linearSampler, v_out.uv);
 	return lerp(orig, blur, alpha);
 }
 
 float4 PSRegionFeatherInverted(VertDataOut v_out) : TARGET {
 	float alpha = 1.0 - RegionFeathered(v_out.uv);
 	float4 orig = image_orig.Sample(pointSampler, v_out.uv);
-	float4 blur = image_blur.Sample(pointSampler, v_out.uv);
+	float4 blur = image_blur.Sample(linearSampler, v_out.uv);
 	return lerp(orig, blur, alpha);
 }
 
@@ -107,7 +107,7 @@ float4 PSImage(VertDataOut v_out) : TARGET {
 	float4 mask = mask_image.Sample(linearSampler, v_out.uv) * mask_color * mask_multiplier;
 	float alpha = clamp(mask.r + mask.g + mask.b + mask.a, 0.0, 1.0);
 	float4 orig = image_orig.Sample(pointSampler, v_out.uv);
-	float4 blur = image_blur.Sample(pointSampler, v_out.uv);
+	float4 blur = image_blur.Sample(linearSampler, v_out.uv);
 	return lerp(orig, blur, alpha);
 }
 

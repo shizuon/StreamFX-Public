@@ -14,18 +14,22 @@
 #include <stdexcept>
 #include "warning-enable.hpp"
 
-// TODO: It may be possible to optimize to run much faster: https://rastergrid.com/blog/2010/09/efficient-gaussian-blur-with-linear-sampling/
-
 #define ST_KERNEL_SIZE 128u
 #define ST_OVERSAMPLE_MULTIPLIER 2
-#define ST_MAX_BLUR_SIZE ST_KERNEL_SIZE / ST_OVERSAMPLE_MULTIPLIER
+#define ST_MAX_BLUR_SIZE (ST_KERNEL_SIZE / ST_OVERSAMPLE_MULTIPLIER)
+
+static uint32_t area_scale(size_t radius)
+{
+	// Retain at least four working pixels per standard deviation.
+	return radius >= 16 ? 4 : (radius >= 8 ? 2 : 1);
+}
 
 streamfx::gfx::blur::gaussian_data::gaussian_data() : _gfx_util(::streamfx::gfx::util::get())
 {
 	using namespace streamfx::util;
 
 	std::array<double, ST_KERNEL_SIZE> kernel_dbl;
-	std::vector<float>                 kernels(ST_KERNEL_SIZE * ST_MAX_BLUR_SIZE);
+	std::vector<float>                 kernels(ST_KERNEL_SIZE * ST_MAX_BLUR_SIZE * 2);
 
 	{
 		auto gctx = streamfx::obs::gs::context();
@@ -87,10 +91,24 @@ streamfx::gfx::blur::gaussian_data::gaussian_data() : _gfx_util(::streamfx::gfx:
 		}
 
 #endif
+		// Linear sampling splits a source-pixel tap between its two neighbours
+		// on the smaller image. Sum these weights once instead of per pixel.
+		const auto scale = area_scale(size);
+		if (scale > 1) {
+			auto reduced = kernel + ST_KERNEL_SIZE * ST_MAX_BLUR_SIZE;
+			reduced[0]   = kernel[0];
+			for (size_t i = 1; i < size * ST_OVERSAMPLE_MULTIPLIER; ++i) {
+				const auto  tap  = i / scale;
+				const float frac = float(i % scale) / float(scale);
+				reduced[tap] += kernel[i] * (1.f - frac) * (tap == 0 ? 2.f : 1.f);
+				reduced[tap + 1] += kernel[i] * frac;
+			}
+		}
 	}
-	// Store one row per radius. Metal does not preserve uniform array dimensions.
+	// Metal does not preserve uniform array dimensions. The lower half of the
+	// texture holds the reduced area kernels, indexed by the same radius.
 	auto pixels = reinterpret_cast<const uint8_t*>(kernels.data());
-	_kernels = std::make_shared<streamfx::obs::gs::texture>(ST_KERNEL_SIZE, ST_MAX_BLUR_SIZE, GS_R32F, 1, &pixels, streamfx::obs::gs::texture::flags::None);
+	_kernels = std::make_shared<streamfx::obs::gs::texture>(ST_KERNEL_SIZE, ST_MAX_BLUR_SIZE * 2, GS_R32F, 1, &pixels, streamfx::obs::gs::texture::flags::None);
 }
 
 streamfx::gfx::blur::gaussian_data::~gaussian_data()
@@ -109,10 +127,10 @@ std::shared_ptr<streamfx::gfx::util> streamfx::gfx::blur::gaussian_data::get_gfx
 	return _gfx_util;
 }
 
-void streamfx::gfx::blur::gaussian_data::bind_kernel(std::size_t width)
+void streamfx::gfx::blur::gaussian_data::bind_kernel(std::size_t width, bool reduced)
 {
 	_effect.get_parameter("pKernel").set_texture(_kernels);
-	_effect.get_parameter("pKernelRow").set_int(static_cast<int32_t>(width - 1));
+	_effect.get_parameter("pKernelRow").set_int(static_cast<int32_t>(width - 1 + (reduced ? ST_MAX_BLUR_SIZE : 0)));
 }
 
 streamfx::gfx::blur::gaussian_factory::gaussian_factory() {}
@@ -321,8 +339,15 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::ren
 		return _input_texture;
 	}
 
-	float width  = float(_input_texture->get_width());
-	float height = float(_input_texture->get_height());
+	const auto width  = _input_texture->get_width();
+	const auto height = _input_texture->get_height();
+
+	// Preserve custom sample spacing and single-axis kernels at full size.
+	const auto radius      = static_cast<size_t>(_size);
+	const bool dense       = _step_scale.first == 1. && _step_scale.second == 1.;
+	const auto scale       = dense && width >= 4 && height >= 4 ? area_scale(radius) : 1u;
+	const auto work_width  = width / scale;
+	const auto work_height = height / scale;
 
 	// Setup
 	gs_set_cull_mode(GS_NEITHER);
@@ -339,57 +364,52 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::ren
 	gs_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_ZERO, GS_ZERO);
 
 	auto input = _input_texture;
-	auto prepare_pass = [&]() {
+	auto draw = [&](const auto& target, const char* technique) {
 		effect.get_parameter("pImage").set_texture(input);
-		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-		effect.get_parameter("pSize").set_float(float(_size * ST_OVERSAMPLE_MULTIPLIER));
-		_data->bind_kernel(size_t(_size));
+		{
+			auto op = target->render(work_width, work_height);
+			gs_ortho(0, 1., 0, 1., 0, 1.);
+			while (gs_effect_loop(effect.get_object(), technique)) {
+				_data->get_gfx_util()->draw_fullscreen_triangle();
+			}
+		}
+		input = target->get_texture();
+	};
+	if (scale > 1) {
+		effect.get_parameter("pImageTexel").set_float2(1.f / width, 1.f / height);
+		draw(_rendertarget, scale == 4 ? "Downsample4" : "Resize");
+	}
+
+	const auto last_tap = (radius * ST_OVERSAMPLE_MULTIPLIER - 1 + scale - 1) / scale;
+	auto prepare_pass = [&]() {
+		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first * scale), float(_step_scale.second * scale));
+		effect.get_parameter("pSize").set_float(float(last_tap + 1));
+		_data->bind_kernel(radius, scale > 1);
 	};
 
-	// First Pass
+	const bool vertical = _step_scale.second > std::numeric_limits<double_t>::epsilon();
 	if (_step_scale.first > std::numeric_limits<double_t>::epsilon()) {
 		prepare_pass();
-		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), 0.f);
-
-		{
+		effect.get_parameter("pImageTexel").set_float2(1.f / width, 0.f);
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
-			auto gdm = streamfx::obs::gs::debug_marker(streamfx::obs::gs::debug_color_azure_radiance, "Horizontal");
+		auto gdm = streamfx::obs::gs::debug_marker(streamfx::obs::gs::debug_color_azure_radiance, "Horizontal");
 #endif
-
-			auto op = _rendertarget2->render(uint32_t(width), uint32_t(height));
-			gs_ortho(0, 1., 0, 1., 0, 1.);
-			while (gs_effect_loop(effect.get_object(), "Draw")) {
-				_data->get_gfx_util()->draw_fullscreen_triangle();
-			}
-		}
-
-		std::swap(_rendertarget, _rendertarget2);
-		input = _rendertarget->get_texture();
+		draw(vertical ? _rendertarget2 : _rendertarget, "Draw");
 	}
 
-	// Second Pass
-	if (_step_scale.second > std::numeric_limits<double_t>::epsilon()) {
+	if (vertical) {
 		prepare_pass();
-		effect.get_parameter("pImageTexel").set_float2(0.f, float(1.f / height));
-
-		{
+		effect.get_parameter("pImageTexel").set_float2(0.f, 1.f / height);
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
-			auto gdm = streamfx::obs::gs::debug_marker(streamfx::obs::gs::debug_color_azure_radiance, "Vertical");
+		auto gdm = streamfx::obs::gs::debug_marker(streamfx::obs::gs::debug_color_azure_radiance, "Vertical");
 #endif
-
-			auto op = _rendertarget2->render(uint32_t(width), uint32_t(height));
-			gs_ortho(0, 1., 0, 1., 0, 1.);
-			while (gs_effect_loop(effect.get_object(), "Draw")) {
-				_data->get_gfx_util()->draw_fullscreen_triangle();
-			}
-		}
-
-		std::swap(_rendertarget, _rendertarget2);
+		draw(_rendertarget, "Draw");
 	}
 
+	// The mask or final source draw samples this texture at the output size.
 	gs_blend_state_pop();
 
-	return this->get();
+	return input;
 }
 
 std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::get()
