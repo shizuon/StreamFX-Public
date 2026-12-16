@@ -1,12 +1,24 @@
-== image:https://raw.githubusercontent.com/Vhonowslend/StreamFX-Public/root/media/logo.png[alt="StreamFX"]
-StreamFX is a powerful plugin for the popular OBS Studio streaming platform, packed with cutting-edge effects and game-changing features that will elevate your stream to new heights. With a range of high-performance tools and flexible options, you'll unlock endless creative possibilities to transform your scenes. Dive into dynamic 3D layouts, enhance your visuals with glowing effects and shadows, blur content for dramatic flair, or even write your own custom shaders. Whether you're refining your stream or experimenting with fresh looks, StreamFX opens up a world of potential for every creative streamer.
+== StreamFX for OBS Studio 33
 
-++++
-<p style="text-align: center; font-weight: bold; font-size: 1.5em;">→→→ <a href="https://github.com/Vhonowslend/StreamFX-Public/wiki/About-StreamFX">Further Information</a> ←←←</p>
-++++
+This community build is maintained independently from https://github.com/Vhonowslend/StreamFX-Public[StreamFX-Public]. It supports OBS Studio https://github.com/obsproject/obs-studio/releases/tag/33.0.3[33.0.3] and https://github.com/obsproject/obs-studio/releases/tag/33.1.0-beta1[33.1.0-beta1].
+
+https://github.com/shizuon/StreamFX-Public/releases/latest[Download the plug-in and read the hardware test results]. One archive per platform works with both OBS versions.
+
+=== Installation
+
+Close OBS and move older copies of StreamFX outside the plug-in folders before installing.
+
+* *Windows x64* – Extract the ZIP and copy the entire `StreamFX` folder to `C:\ProgramData\obs-studio\plugins\`. For portable OBS use the `plugins` folder next to `bin`. Keep `StreamFX.dll` and `data` together.
+* *macOS Apple Silicon* – Copy `StreamFX.plugin` to `~/Library/Application Support/obs-studio/plugins/`. The bundle is ad hoc signed and has no Apple notarization.
+
+Start OBS, open the filters of a video source and add *3D Transform*. If the plug-in is missing, check the current OBS log for `[StreamFX]` and the OBS plug-in manager for disabled or duplicate copies.
+
+=== Building
+
+See link:BUILDING.md[building for OBS Studio 33] for the pinned SDK and test procedure.
 
 === Licenses
-Licensed under link:https://github.com/Xaymar/obs-StreamFX/blob/root/LICENSE[GPLv3 (or later), see LICENSE]. Additional works included are:
+See link:LICENSE[LICENSE] and link:AUTHORS.md[AUTHORS.md] for the project license and credits. Third-party projects include:
 
 [options="header"]
 |=================

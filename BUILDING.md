@@ -1,5 +1,16 @@
-# Building
-This document intends to guide you through the process of building StreamFX. It requires understanding of the tools used, and may require you to learn tools yourself before you can advance further in the guide. It is intended to be used by developers and contributors.
+# Building for OBS Studio 33
+
+Use the [release workflow](.github/workflows/main.yml) for the complete commands. It builds one Windows x64 DLL and one Apple Silicon bundle against OBS 33.0.3, then checks the same files with 33.0.3 and 33.1.0-beta1.
+
+1. Clone this repository and run `git submodule update --init --depth 1 cmake/version third-party/nlohmann-json`.
+2. Download the OBS 33.0.3 source archive and the runtime for each version. Use the matching 2026-10-23 [OBS dependencies](https://github.com/obsproject/obs-deps/releases/tag/2026-10-23) and Qt 6 SDK for your architecture.
+3. Configure CMake 3.26 or later with the platform options in the workflow. Use absolute paths for `OBS_SOURCE_DIR`, `OBS_RUNTIME_DIR`, `DepsPath` and `Qt_DIR`. The runtime directory is `bin/64bit` on Windows or `OBS.app/Contents/Frameworks` on macOS.
+4. Run `cmake --build build --config Release --target StreamFX --parallel 4` and `cmake --install build --config Release --prefix dist`. Include the repository's LICENSE and AUTHORS.md in the archive.
+5. On Windows, run `tools/windows-smoke.ps1` in PowerShell 7.2 or later with `-ObsRoot` set to an extracted official OBS ZIP and `-PluginRoot` set to the extracted StreamFX directory. The test uses an isolated portable profile, checks the effect output and shuts down its own OBS process. On macOS, sign the bundle and check the architecture and dynamic libraries using the workflow commands.
+
+## Earlier build instructions
+
+The following reference applies to the upstream build system. Use the workflow above for OBS 33.
 
 ## Building Bundled
 <details open><summary>The main method to build StreamFX is to first set up an OBS Studio copy and then integrate the StreamFX repository into it.</summary>
