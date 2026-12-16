@@ -74,11 +74,6 @@ streamfx::ui::handler::handler()
 	obs_frontend_add_event_callback(frontend_event_handler, this);
 }
 
-streamfx::ui::handler::~handler()
-{
-	obs_frontend_remove_event_callback(frontend_event_handler, this);
-}
-
 void streamfx::ui::handler::frontend_event_handler(obs_frontend_event event, void* private_data)
 {
 	streamfx::ui::handler* ptr = reinterpret_cast<streamfx::ui::handler*>(private_data);
@@ -192,6 +187,8 @@ void streamfx::ui::handler::on_obs_loaded()
 
 void streamfx::ui::handler::on_obs_exit()
 {
+	obs_frontend_remove_event_callback(frontend_event_handler, this);
+
 	// Remove translator.
 	QCoreApplication::removeTranslator(_translator);
 

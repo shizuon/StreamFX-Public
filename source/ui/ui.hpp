@@ -35,8 +35,6 @@ namespace streamfx::ui {
 		handler();
 
 		public:
-		~handler();
-
 		bool have_shown_about_streamfx(bool shown = false);
 
 		private:
