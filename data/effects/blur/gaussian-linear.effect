@@ -52,7 +52,7 @@
 // Technique: Directional / Area
 //------------------------------------------------------------------------------
 float4 PSBlur1D(VertexInformation vtx) : TARGET {
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * GetKernelAt(0);
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * kernelAt(0u);
 	bool is_odd = ((int(round(pSize)) % 2) == 1);
 		
 	// y = yes, s = skip, b = break
@@ -77,15 +77,15 @@ float4 PSBlur1D(VertexInformation vtx) : TARGET {
 
 		// TODO: Determine better position than 0.5 for gaussian approximation.
 		float2 nstep = (pImageTexel * pStepScale) * (n + 0.5);
-		float kernel = kernelAt(n) + kernelAt(n + 1);
-		final += pImage.Sample(LinearClampSampler, vtx.uv + nstep) * kernel;
-		final += pImage.Sample(LinearClampSampler, vtx.uv - nstep) * kernel;
+		float weight = kernelAt(uint(n)) + kernelAt(uint(n + 1));
+		final += pImage.Sample(LinearClampSampler, vtx.uv + nstep) * weight;
+		final += pImage.Sample(LinearClampSampler, vtx.uv - nstep) * weight;
 	}
 	if (is_odd) {
-		float kernel = kernelAt(pSize);
+		float weight = kernelAt(uint(pSize));
 		float2 nstep = (pImageTexel * pStepScale) * pSize;
-		final += pImage.Sample(LinearClampSampler, vtx.uv + nstep) * kernel;
-		final += pImage.Sample(LinearClampSampler, vtx.uv - nstep) * kernel;
+		final += pImage.Sample(LinearClampSampler, vtx.uv + nstep) * weight;
+		final += pImage.Sample(LinearClampSampler, vtx.uv - nstep) * weight;
 	}
 
 	return final;

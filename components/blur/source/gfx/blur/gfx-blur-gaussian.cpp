@@ -25,7 +25,7 @@ streamfx::gfx::blur::gaussian_data::gaussian_data() : _gfx_util(::streamfx::gfx:
 	using namespace streamfx::util;
 
 	std::array<double, ST_KERNEL_SIZE> kernel_dbl;
-	std::vector<float>                 kernel(ST_KERNEL_SIZE);
+	std::vector<float>                 kernels(ST_KERNEL_SIZE * ST_MAX_BLUR_SIZE);
 
 	{
 		auto gctx = streamfx::obs::gs::context();
@@ -44,6 +44,7 @@ streamfx::gfx::blur::gaussian_data::gaussian_data() : _gfx_util(::streamfx::gfx:
 
 	// Pre-calculate Kernel Information for all Kernel sizes
 	for (size_t size = 1; size <= ST_MAX_BLUR_SIZE; size++) {
+		auto kernel = kernels.data() + (size - 1) * ST_KERNEL_SIZE;
 #ifdef ST_USE_PASCAL_TRIANGLE
 		// The Pascal Triangle can be used to generate Gaussian Kernels, which is
 		// significantly faster than doing the same task with searching. It is also
@@ -86,10 +87,10 @@ streamfx::gfx::blur::gaussian_data::gaussian_data() : _gfx_util(::streamfx::gfx:
 		}
 
 #endif
-
-		// Store Kernel
-		_kernels.insert_or_assign(size, kernel);
 	}
+	// Store one row per radius. Metal does not preserve uniform array dimensions.
+	auto pixels = reinterpret_cast<const uint8_t*>(kernels.data());
+	_kernels = std::make_shared<streamfx::obs::gs::texture>(ST_KERNEL_SIZE, ST_MAX_BLUR_SIZE, GS_R32F, 1, &pixels, streamfx::obs::gs::texture::flags::None);
 }
 
 streamfx::gfx::blur::gaussian_data::~gaussian_data()
@@ -108,10 +109,10 @@ std::shared_ptr<streamfx::gfx::util> streamfx::gfx::blur::gaussian_data::get_gfx
 	return _gfx_util;
 }
 
-std::vector<float> const& streamfx::gfx::blur::gaussian_data::get_kernel(std::size_t width)
+void streamfx::gfx::blur::gaussian_data::bind_kernel(std::size_t width)
 {
-	width = std::clamp<size_t>(width, 1, ST_MAX_BLUR_SIZE);
-	return _kernels.at(width);
+	_effect.get_parameter("pKernel").set_texture(_kernels);
+	_effect.get_parameter("pKernelRow").set_int(static_cast<int32_t>(width - 1));
 }
 
 streamfx::gfx::blur::gaussian_factory::gaussian_factory() {}
@@ -320,7 +321,6 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::ren
 		return _input_texture;
 	}
 
-	auto    kernel = _data->get_kernel(size_t(_size));
 	float width  = float(_input_texture->get_width());
 	float height = float(_input_texture->get_height());
 
@@ -338,13 +338,17 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::ren
 	gs_stencil_function(GS_STENCIL_BOTH, GS_ALWAYS);
 	gs_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_ZERO, GS_ZERO);
 
-	effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-	effect.get_parameter("pSize").set_float(float(_size * ST_OVERSAMPLE_MULTIPLIER));
-	effect.get_parameter("pKernel").set_value(kernel.data(), ST_KERNEL_SIZE);
+	auto input = _input_texture;
+	auto prepare_pass = [&]() {
+		effect.get_parameter("pImage").set_texture(input);
+		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
+		effect.get_parameter("pSize").set_float(float(_size * ST_OVERSAMPLE_MULTIPLIER));
+		_data->bind_kernel(size_t(_size));
+	};
 
 	// First Pass
 	if (_step_scale.first > std::numeric_limits<double_t>::epsilon()) {
-		effect.get_parameter("pImage").set_texture(_input_texture);
+		prepare_pass();
 		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), 0.f);
 
 		{
@@ -360,11 +364,12 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian::ren
 		}
 
 		std::swap(_rendertarget, _rendertarget2);
+		input = _rendertarget->get_texture();
 	}
 
 	// Second Pass
 	if (_step_scale.second > std::numeric_limits<double_t>::epsilon()) {
-		effect.get_parameter("pImage").set_texture(_rendertarget->get_texture());
+		prepare_pass();
 		effect.get_parameter("pImageTexel").set_float2(0.f, float(1.f / height));
 
 		{
@@ -425,7 +430,6 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_dire
 		return _input_texture;
 	}
 
-	auto    kernel = _data->get_kernel(size_t(_size));
 	float width  = float(_input_texture->get_width());
 	float height = float(_input_texture->get_height());
 
@@ -447,7 +451,7 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_dire
 	effect.get_parameter("pImageTexel").set_float2(float(1.f / width * cos(m_angle)), float(1.f / height * sin(m_angle)));
 	effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
 	effect.get_parameter("pSize").set_float(float(_size * ST_OVERSAMPLE_MULTIPLIER));
-	effect.get_parameter("pKernel").set_value(kernel.data(), ST_KERNEL_SIZE);
+	_data->bind_kernel(size_t(_size));
 
 	{
 		auto op = _rendertarget->render(uint32_t(width), uint32_t(height));
@@ -481,7 +485,6 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_rota
 		return _input_texture;
 	}
 
-	auto    kernel = _data->get_kernel(size_t(_size));
 	float width  = float(_input_texture->get_width());
 	float height = float(_input_texture->get_height());
 
@@ -505,7 +508,7 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_rota
 	effect.get_parameter("pSize").set_float(float(_size * ST_OVERSAMPLE_MULTIPLIER));
 	effect.get_parameter("pAngle").set_float(float(m_angle / _size));
 	effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
-	effect.get_parameter("pKernel").set_value(kernel.data(), ST_KERNEL_SIZE);
+	_data->bind_kernel(size_t(_size));
 
 	// First Pass
 	{
@@ -557,7 +560,6 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_zoom
 #endif
 
 	streamfx::obs::gs::effect effect = _data->get_effect();
-	auto                      kernel = _data->get_kernel(size_t(_size));
 
 	if (!effect || ((_step_scale.first + _step_scale.second) < std::numeric_limits<double_t>::epsilon())) {
 		return _input_texture;
@@ -585,7 +587,7 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_zoom
 	effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
 	effect.get_parameter("pSize").set_float(float(_size));
 	effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
-	effect.get_parameter("pKernel").set_value(kernel.data(), ST_KERNEL_SIZE);
+	_data->bind_kernel(size_t(_size));
 
 	// First Pass
 	{

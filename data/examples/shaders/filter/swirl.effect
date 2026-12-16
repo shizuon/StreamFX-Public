@@ -120,14 +120,11 @@ sampler_state texture_sampler {
 //-----------------------------------------------------------------------------
 
 float2 swirl_transform (float percent, float2 input_vertex, float2 effect_center) {
-	float theta = percent * percent * radians(angle * (animate == true ? sin(Time.x) : 1.0) );
+	float theta = percent * percent * TO_RAD(angle * (animate == true ? sin(Time.x) : 1.0) );
 	float s =  sin(theta);
 	float c =  cos(theta);
-	float2x2 transform = float2x2(
-		c, -s,
-		s, c
-	);
-	return mul(transform, input_vertex-effect_center);
+	float2 v = input_vertex - effect_center;
+	return float2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 
 //-----------------------------------------------------------------------------
@@ -151,7 +148,7 @@ float4 PSSwirl(VertexData vtx) : TARGET {
 	{
 		float tension_radius = lerp(radius-dist, radius, tension);
 		float percent = (radius-dist) /tension_radius;
-		percent = inverse_angle == 0 ? percent : 1 - percent;
+		percent = !inverse_angle ? percent : 1 - percent;
 
 		vertex_out.uv = swirl_transform(percent, vertex_out.uv, effect_center);
 		vertex_out.uv += (2 * effect_center);

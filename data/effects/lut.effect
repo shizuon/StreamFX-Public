@@ -24,17 +24,17 @@ float4 generate_lut(uint bit_depth, float2 uv) {
 	);
 };
 
-float4 generate_lut2(float2 uv, uint4 params0) {
-	uint size = params0.r;
-	uint z_size = params0.g;
-	uint container_size = params0.b;
+float4 generate_lut2(float2 uv, int4 params0) {
+	int size = params0.r;
+	int z_size = params0.g;
+	int container_size = params0.b;
 
-	uint2 xy = uint2(floor(uv * container_size));
-	uint2 rg = xy % size;
-	uint2 bb = xy / size;
+	int2 xy = int2(floor(uv * container_size));
+	int2 rg = xy % size;
+	int2 bb = xy / size;
 
 	return float4(
-		rg.xy / float(size - 1),
+		float2(rg.xy) / float(size - 1),
 		((bb.y * z_size) + bb.x) / float(size - 1),
 		1.
 	);
@@ -86,10 +86,12 @@ float3 sample_lut(float3 color, uint bit_depth, texture2d lut_texture) {
 	return lerp(c_lo, c_hi, frac(color.z));
 };
 
-float3 sample_lut2(float3 color, texture2d lut_texture, int4 params0, float4 params1) {
-	uint size = params0.r;
-	uint z_size = params0.g;
-	uint container_size = params0.b;
+uniform texture2d lut;
+
+float3 sample_lut2(float3 color, int4 params0, float4 params1) {
+	int size = params0.r;
+	int z_size = params0.g;
+	int container_size = params0.b;
 
 	float inverse_size = params1.r;
 	float inverse_z_size = params1.g;
@@ -109,24 +111,24 @@ float3 sample_lut2(float3 color, texture2d lut_texture, int4 params0, float4 par
 	float2 xy_uv = color.xy * inverse_container_size;
 
 	// 4. Figure out the high and low parts for interpolation.
-	uint z_lo = floor(color.z);
-	uint z_hi = z_lo + 1;
+	int z_lo = int(floor(color.z));
+	int z_hi = z_lo + 1;
 
 	// 5. Figure out the X location of the cell in the grid.
-	uint z_lo_x = z_lo % z_size;
-	uint z_hi_x = z_hi % z_size;
+	int z_lo_x = z_lo % z_size;
+	int z_hi_x = z_hi % z_size;
 
 	// 6. Figure out the Y location of the cell in the grid.
-	uint z_lo_y = z_lo / z_size;
-	uint z_hi_y = z_hi / z_size;
+	int z_lo_y = z_lo / z_size;
+	int z_hi_y = z_hi / z_size;
 
 	// 7. Convert the X and Y locations into UV coordinates.
 	float2 z_lo_uv = float2(z_lo_x, z_lo_y) * inverse_z_size;
 	float2 z_hi_uv = float2(z_hi_x, z_hi_y) * inverse_z_size;
 
 	// 8. Sample both low and high points.
-	float3 c_lo = lut_texture.Sample(__LUTSampler, xy_uv + z_lo_uv + half_texel).rgb;
-	float3 c_hi = lut_texture.Sample(__LUTSampler, xy_uv + z_hi_uv + half_texel).rgb;
+	float3 c_lo = lut.Sample(__LUTSampler, xy_uv + z_lo_uv + half_texel).rgb;
+	float3 c_hi = lut.Sample(__LUTSampler, xy_uv + z_hi_uv + half_texel).rgb;
 
 	// 9. Return an interpolated version based on the fraction of Z.
 	return lerp(c_lo, c_hi, frac(color.z));

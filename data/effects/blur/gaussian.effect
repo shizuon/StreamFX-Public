@@ -27,18 +27,19 @@ float4 PSBlur1D(VertexInformation vtx) : TARGET {
 
 	// Calculate the actual Gaussian Blur
 	// 1. Sample the center immediately.
-	float kernel = kernelAt(0u);
-	weights += kernel;
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * kernel;
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv);
+	float weight = kernelAt(0u);
+	weights += weight;
+	final *= weight;
 
 	// 2. Then sample both + and - coordinates in one go to reduce code iterations.
 	for (uint step = 1u; (step < uint(pSize)) && (step < MAX_SAMPLES); step++) {
 		float2 offset = uvstep * float2(step, step);
-		kernel = kernelAt(step);
-		weights += kernel * 2.;
+		weight = kernelAt(step);
+		weights += weight * 2.;
 
-		final += pImage.Sample(LinearClampSampler, vtx.uv + offset) * kernel;
-		final += pImage.Sample(LinearClampSampler, vtx.uv - offset) * kernel;
+		final += pImage.Sample(LinearClampSampler, vtx.uv + offset) * weight;
+		final += pImage.Sample(LinearClampSampler, vtx.uv - offset) * weight;
 	}
 
 	// 3. Ensure we always have a total of 1.0, even if the kernel is bad.
@@ -66,18 +67,19 @@ float4 PSRotate(VertexInformation vtx) : TARGET {
 
 	// Calculate the actual Gaussian Blur
 	// 1. Sample the center immediately.
-	float kernel = kernelAt(0u);
-	weights += kernel;
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * kernel;
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv);
+	float weight = kernelAt(0u);
+	weights += weight;
+	final *= weight;
 
 	// 2. Then sample both + and - coordinates in one go to reduce code iterations.
 	for (uint step = 1u; (step < uint(pSize)) && (step < MAX_SAMPLES); step++) {
 		float offset = angstep * step;
-		kernel = kernelAt(step);
-		weights += kernel * 2.;
+		weight = kernelAt(step);
+		weights += weight * 2.;
 
-		final += pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, offset)) * kernel;
-		final += pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, -offset)) * kernel;
+		final += pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, offset)) * weight;
+		final += pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, -offset)) * weight;
 	}
 
 	// 3. Ensure we always have a total of 1.0, even if the kernel is bad.
@@ -106,18 +108,19 @@ float4 PSZoom(VertexInformation vtx) : TARGET {
 
 	// Calculate the actual Gaussian Blur
 	// 1. Sample the center immediately.
-	float kernel = kernelAt(0u);
-	weights += kernel;
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * kernel;
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv);
+	float weight = kernelAt(0u);
+	weights += weight;
+	final *= weight;
 
 	// 2. Then sample both + and - coordinates in one go to reduce code iterations.
 	for (uint step = 1u; (step < uint(pSize)) && (step < MAX_SAMPLES); step++) {
 		float2 offset = dir * step * dist;
-		kernel = kernelAt(step);
-		weights += kernel * 2.;
+		weight = kernelAt(step);
+		weights += weight * 2.;
 
-		final += pImage.Sample(LinearClampSampler, vtx.uv + offset) * kernel;
-		final += pImage.Sample(LinearClampSampler, vtx.uv - offset) * kernel;
+		final += pImage.Sample(LinearClampSampler, vtx.uv + offset) * weight;
+		final += pImage.Sample(LinearClampSampler, vtx.uv - offset) * weight;
 	}
 
 	// 3. Ensure we always have a total of 1.0, even if the kernel is bad.

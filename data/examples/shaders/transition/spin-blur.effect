@@ -105,7 +105,7 @@ uniform float4x4 Random<
 //------------------------------------------------------------------------------
 struct VertexInformation {
 	float4 position : POSITION;
-	float4 texcoord0 : TEXCOORD0;
+	float2 texcoord0 : TEXCOORD0;
 };
 
 //------------------------------------------------------------------------------
@@ -148,15 +148,16 @@ sampler_state LinearClampSampler {
 // Functions
 //------------------------------------------------------------------------------
 VertexInformation DefaultVertexShader(VertexInformation vtx) {
-	vtx.position = mul(float4(vtx.position.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexInformation vert_out;
+	vert_out.position = mul(float4(vtx.position.xyz, 1.0), ViewProj);
+	vert_out.texcoord0 = vtx.texcoord0;
+	return vert_out;
 };
 
 float2 rotate2d(float2 v, float angle) {
 	float s = sin(angle);
 	float c = cos(angle);
-	float2x2 m = float2x2(c, -s, s, c);
-	return mul(m, v);
+	return float2(c * v.x - s * v.y, s * v.x + c * v.y);
 };
 
 //------------------------------------------------------------------------------
@@ -227,32 +228,32 @@ uniform bool _990_MirrorInsteadOfRepeat<
 // Starts slow, speeds up to 100%, then slows down again. Looks like sine curve.
 
 float2 uv_to_xy(float2 uv) {
-	return ((uv - float2(.5, .5)) + _400_Offset) * TransitionSize.xy;
+	return ((uv - float2(.5, .5)) + _400_Offset) * float2(TransitionSize.xy);
 }
 
 float2 xy_to_uv(float2 xy) {
-	return ((xy / TransitionSize.xy) - _400_Offset) + float2(.5, .5);
+	return ((xy / float2(TransitionSize.xy)) - _400_Offset) + float2(.5, .5);
 }
 
-float4 SampleTexture(texture2d tex, float2 uv) {
+float4 SampleTexture(bool use_a, float2 uv) {
 	if (_990_MirrorInsteadOfRepeat) {
-		return tex.Sample(LinearMirrorSampler, uv);
+		return use_a ? InputA.Sample(LinearMirrorSampler, uv) : InputB.Sample(LinearMirrorSampler, uv);
 	} else {
-		return tex.Sample(LinearRepeatSampler, uv);
+		return use_a ? InputA.Sample(LinearRepeatSampler, uv) : InputB.Sample(LinearRepeatSampler, uv);
 	}
 }
 
-float4 sample_with_blur(texture2d tex, float2 xy, float max_angle, uint max_steps) {
+float4 sample_with_blur(bool use_a, float2 xy, float max_angle, uint max_steps) {
 	float angle_step = max_angle / float(max_steps);
 
-	float4 final = SampleTexture(tex, xy_to_uv(xy));
-	for (uint step = 1; step <= max_steps; step++) {
+	float4 final = SampleTexture(use_a, xy_to_uv(xy));
+	for (uint step = 1u; step <= max_steps; step++) {
 		float angle = angle_step * float(step);
 		float2 xy_p = rotate2d(xy, TO_RAD(angle));
 		float2 xy_n = rotate2d(xy, TO_RAD(-angle));
 
-		final += SampleTexture(tex, xy_to_uv(xy_p));
-		final += SampleTexture(tex, xy_to_uv(xy_n));
+		final += SampleTexture(use_a, xy_to_uv(xy_p));
+		final += SampleTexture(use_a, xy_to_uv(xy_n));
 	}
 	final /= (max_steps * 2u + 1u);
 
@@ -303,10 +304,10 @@ float4 DefaultPixelShader(VertexInformation vtx) : TARGET {
 
 	// Only sample A and B if they are needed.
 	if (weight_a >= 0.001) {
-		color_a = sample_with_blur(InputA, xy_a, max_blur_angle, max_blur_samples);
+		color_a = sample_with_blur(true, xy_a, max_blur_angle, max_blur_samples);
 	}
 	if (weight_b >= 0.001) {
-		color_b = sample_with_blur(InputB, xy_b, max_blur_angle, max_blur_samples);
+		color_b = sample_with_blur(false, xy_b, max_blur_angle, max_blur_samples);
 	}
 
 	// Return a blended color.

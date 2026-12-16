@@ -13,7 +13,7 @@
 // Direct3D 11
 #ifdef _WIN32
 #include <Windows.h>
-#include <atlutil.h>
+#include <wrl/client.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #endif
@@ -23,16 +23,15 @@
 
 #ifdef _WIN32
 struct d3d_info {
-	ID3D11Device*        device  = nullptr;
-	ID3D11DeviceContext* context = nullptr;
-	ID3D11Resource*      target  = nullptr;
+	Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+	ID3D11Resource*                             target = nullptr;
 };
 
 static void d3d_initialize(d3d_info& info, std::shared_ptr<streamfx::obs::gs::texture> source, std::shared_ptr<streamfx::obs::gs::texture> target)
 {
 	info.target = reinterpret_cast<ID3D11Resource*>(gs_texture_get_obj(target->get_object()));
-	info.device = reinterpret_cast<ID3D11Device*>(gs_get_device_obj());
-	info.device->GetImmediateContext(&info.context);
+	auto device = static_cast<ID3D11Device*>(gs_get_device_obj());
+	device->GetImmediateContext(info.context.GetAddressOf());
 }
 
 static void d3d_copy_subregion(d3d_info& info, std::shared_ptr<streamfx::obs::gs::texture> source, uint32_t mip_level, uint32_t width, uint32_t height)
@@ -165,6 +164,12 @@ static void opengl_copy_subregion(opengl_info& info, std::shared_ptr<streamfx::o
 
 streamfx::gfx::mipmapper::~mipmapper()
 {
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+	if (_stage) {
+		auto gctx = streamfx::obs::gs::context();
+		_stage.reset();
+	}
+#endif
 	_rt.reset();
 	_effect.reset();
 }
@@ -188,8 +193,35 @@ uint32_t streamfx::gfx::mipmapper::calculate_max_mip_level(uint32_t width, uint3
 	return static_cast<uint32_t>(1 + std::lroundl(floor(log2(std::max<GLint>(static_cast<GLint>(width), static_cast<GLint>(height))))));
 }
 
-void streamfx::gfx::mipmapper::rebuild(std::shared_ptr<streamfx::obs::gs::texture> source, std::shared_ptr<streamfx::obs::gs::texture> target)
+void streamfx::gfx::mipmapper::rebuild(std::shared_ptr<streamfx::obs::gs::texture> source, std::shared_ptr<streamfx::obs::gs::texture>& target)
 {
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+	if (gs_get_device_type() == GS_DEVICE_METAL && source) {
+		// libobs-metal generates the mip chain on initial upload. Copying into
+		// an existing texture would leave all levels after level zero empty.
+		auto gctx = streamfx::obs::gs::context();
+		auto width = source->get_width();
+		auto height = source->get_height();
+		auto format = source->get_color_format();
+		if (!_stage || gs_stagesurface_get_width(_stage.get()) != width || gs_stagesurface_get_height(_stage.get()) != height || gs_stagesurface_get_color_format(_stage.get()) != format)
+			_stage.reset(gs_stagesurface_create(width, height, format));
+		if (!_stage)
+			throw std::runtime_error("Failed to create mipmap staging surface.");
+
+		gs_stage_texture(_stage.get(), source->get_object());
+		uint8_t* pixels;
+		uint32_t stride;
+		if (!gs_stagesurface_map(_stage.get(), &pixels, &stride))
+			throw std::runtime_error("Failed to map mipmap staging surface.");
+		auto unmap = std::unique_ptr<gs_stagesurf_t, decltype(&gs_stagesurface_unmap)>(_stage.get(), gs_stagesurface_unmap);
+		uint32_t levels = calculate_max_mip_level(width, height);
+		std::vector<const uint8_t*> data(levels);
+		data[0] = pixels;
+		target = std::make_shared<streamfx::obs::gs::texture>(width, height, format, levels, data.data(), streamfx::obs::gs::texture::flags::BuildMipMaps);
+		return;
+	}
+#endif
+
 	{ // Validate arguments and structure.
 		if (!source || !target)
 			return; // Do nothing if source or target are missing.
@@ -317,9 +349,4 @@ void streamfx::gfx::mipmapper::rebuild(std::shared_ptr<streamfx::obs::gs::textur
 	if (gs_get_device_type() == GS_DEVICE_OPENGL) {
 		opengl_finalize(oglinfo);
 	}
-#ifdef _WIN32
-	if (gs_get_device_type() == GS_DEVICE_DIRECT3D_11) {
-		//d3d_finalize(d3dinfo);
-	}
-#endif
 }

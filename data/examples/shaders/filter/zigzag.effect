@@ -163,31 +163,14 @@ sampler_state texture_sampler {
 // Functions
 //-----------------------------------------------------------------------------
 
-float2x2 swirlTransform(float theta) {
-    const float c = cos(theta);
-    const float s = sin(theta);
-
-    const float m1 = c;
-    const float m2 = -s;
-    const float m3 = s;
-    const float m4 = c;
-
-    return float2x2(
-        m1, m2,
-        m3, m4
-    );
-}
-
-float2x2 zigzagTransform(float dist) {
-    const float c = cos(dist);
-    return float2x2(
-        c, 0,
-        0, c
-    );
+float2 swirlTransform(float theta, float2 v) {
+    float c = cos(theta);
+    float s = sin(theta);
+    return float2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 
 float4 PSZigZag(VertexData vtx) : TARGET {
-	const float ar_raw = 1.0 * ViewSize.y / ViewSize.x;
+	float ar_raw = 1.0 * ViewSize.y / ViewSize.x;
     float ar = lerp(ar_raw, 1, aspect_ratio);
     float2 center = coordinates/2.0;
     float2 tc = vtx.uv - center;
@@ -195,19 +178,19 @@ float4 PSZigZag(VertexData vtx) : TARGET {
     center.x /= ar;
     tc.x /= ar;
 
-    const float dist = distance(tc, center);
-    const float tension_radius = lerp(radius-dist, radius, tension);
-    const float percent = max(radius-dist, 0) / tension_radius;
-    const float percentSquared = percent * percent;
-    const float theta = percentSquared * (animate == 1 ? amplitude * sin(Time.x) : amplitude) * sin(percentSquared / period * radians(angle) + (phase + (animate == 2 ? Time.x : 0)));
+    float dist = distance(tc, center);
+    float tension_radius = lerp(radius-dist, radius, tension);
+    float percent = max(radius-dist, 0.) / tension_radius;
+    float percentSquared = percent * percent;
+    float theta = percentSquared * (animate == 1 ? amplitude * sin(Time.x) : amplitude) * sin(percentSquared / period * TO_RAD(angle) + (phase + (animate == 2 ? Time.x : 0.)));
 
-    if(!mode)
+    if(mode == 0)
     {
-        tc = mul(swirlTransform(theta), tc-center);
+        tc = swirlTransform(theta, tc-center);
     }
     else
     {
-        tc = mul(zigzagTransform(theta), tc-center);
+        tc = cos(theta) * (tc-center);
     }
 
     tc += (2.0 * center);

@@ -114,7 +114,7 @@ sampler_state texture_sampler {
 // Functions
 //-----------------------------------------------------------------------------
 float4 PSBulgePinch(VertexData vtx) : TARGET {
-	const float ar_raw = 1. * ViewSize.y / ViewSize.x;
+	float ar_raw = 1. * ViewSize.y / ViewSize.x;
     float ar = lerp(ar_raw, 1, aspect_ratio);
 
     float2 center = coordinates/2.0;
@@ -126,7 +126,7 @@ float4 PSBulgePinch(VertexData vtx) : TARGET {
     tc.x /= ar;
 
     float dist = distance(tc, center);
-    float anim_mag = (animate == 1 ? magnitude * sin(Time.x) : magnitude);
+    float anim_mag = (animate ? magnitude * sin(Time.x) : magnitude);
     if (dist < radius && anim_mag != 0)
     {
         float tension_radius = lerp(dist, radius, tension);

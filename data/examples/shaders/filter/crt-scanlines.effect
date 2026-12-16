@@ -98,10 +98,10 @@ float4 Version1_0(VertexInformation vtx) : TARGET {
 		uint scanline_index = uint(floor(fmod((uv.y + time_offset), 1.) * _1_Scanlines));
 
 		// 2. Map it back into a useful range.
-		uint scanline_intensity = scanline_index % 2;
+		uint scanline_intensity = scanline_index % 2u;
 
 		// 3. Calculate the multiplier based on the index.
-		float slmul = scanline_intensity == 0 ? _1_Intensity.x : _1_Intensity.y;
+		float slmul = scanline_intensity == 0u ? _1_Intensity.x : _1_Intensity.y;
 
 		// 4. Does the user want naive CRT bleeding?
 		if (_2_EnableBleed) {

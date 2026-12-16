@@ -69,9 +69,10 @@ sampler_state def_sampler {
 // Functionality
 //------------------------------------------------------------------------------
 VertFragData VSDefault(VertFragData vtx) {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	vtx.uv *= Repeats.xy;
-	return vtx;
+	VertFragData vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vtx.uv * float2(Repeats.xy);
+	return vert_out;
 };
 
 float4 PSDefault(VertFragData vtx) : TARGET {

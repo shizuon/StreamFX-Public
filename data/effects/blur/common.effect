@@ -27,12 +27,6 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 //------------------------------------------------------------------------------
-// Defines
-//------------------------------------------------------------------------------
-// Kernel size as sequential float4's.
-#define KERNEL_SIZE 32
-
-//------------------------------------------------------------------------------
 // Uniforms
 //------------------------------------------------------------------------------
 uniform float4x4 ViewProj;
@@ -44,7 +38,8 @@ uniform float pSizeInverseMul;
 uniform float pAngle;
 uniform float2 pCenter;
 uniform float2 pStepScale;
-uniform float4 pKernel[KERNEL_SIZE];
+uniform texture2d pKernel;
+uniform int pKernelRow;
 
 //------------------------------------------------------------------------------
 // Structures
@@ -67,8 +62,10 @@ sampler_state LinearClampSampler {
 //------------------------------------------------------------------------------
 
 VertexInformation VSDefault(VertexInformation vtx) {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexInformation vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vtx.uv;
+	return vert_out;
 }
 
 float2 rotate(float2 pt, float angle) {
@@ -83,5 +80,5 @@ float2 rotateAround(float2 pt, float2 cpt, float angle) {
 }
 
 float kernelAt(uint i) {
-	return pKernel[i/4u][i%4u];
+	return pKernel.Load(int3(int(i), pKernelRow, 0)).r;
 }

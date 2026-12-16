@@ -83,7 +83,7 @@ uniform float direction<
 //------------------------------------------------------------------------------
 struct VertexInformation {
 	float4 position : POSITION;
-	float4 texcoord0 : TEXCOORD0;
+	float2 texcoord0 : TEXCOORD0;
 };
 
 //------------------------------------------------------------------------------
@@ -99,8 +99,10 @@ sampler_state LinearClampSampler {
 // Functions
 //------------------------------------------------------------------------------
 VertexInformation DefaultVertexShader(VertexInformation vtx) {
-	vtx.position = mul(float4(vtx.position.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexInformation vert_out;
+	vert_out.position = mul(float4(vtx.position.xyz, 1.0), ViewProj);
+	vert_out.texcoord0 = vtx.texcoord0;
+	return vert_out;
 };
 
 bool is_equal(float a, float b) {
@@ -136,13 +138,13 @@ float4 PSNxNtap(VertexInformation vtx) : TARGET {
 
 	float4 final = InputA.Sample(LinearClampSampler, vtx.texcoord0.xy) * gaussian(0., size);
 	float totals = gaussian(0., size);
-	for (uint xstep = 1; (xstep < samples) && (xstep < SAMPLE_RANGE); xstep++) {
+	for (int xstep = 1; (xstep < samples) && (xstep < SAMPLE_RANGE); xstep++) {
 		float xkernel = gaussian(float(xstep), size);
-		for (uint ystep = 1; (ystep < samples) && (ystep < SAMPLE_RANGE); ystep++) {
+		for (int ystep = 1; (ystep < samples) && (ystep < SAMPLE_RANGE); ystep++) {
 			float ykernel = gaussian(float(ystep), size);
-			float kernel = xkernel * ykernel;
+			float weight = xkernel * ykernel;
 
-			totals += kernel * 4.;
+			totals += weight * 4.;
 
 			float4 temp = float4(0, 0, 0, 0);
 			temp += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy + float2(uv_step.x * xstep, uv_step.y * ystep));
@@ -150,7 +152,7 @@ float4 PSNxNtap(VertexInformation vtx) : TARGET {
 			temp += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy + float2(-uv_step.x * xstep, uv_step.y * ystep));
 			temp += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy + float2(-uv_step.x * xstep, -uv_step.y * ystep));
 
-			final += temp * kernel;
+			final += temp * weight;
 		}
 	}
 	final /= totals;
@@ -174,14 +176,14 @@ float4 PSNtap(VertexInformation vtx) : TARGET {
 	// Calculate the actual step to take.
 	float2 uv_step = float2(cos(TO_RAD(direction)), sin(TO_RAD(direction))) * ViewSize.zw;
 
-	float kernel = gaussian(0., size);
-	float4 final = InputA.Sample(LinearClampSampler, vtx.texcoord0.xy) * kernel;
-	float weights = kernel;
-	for (uint step = 1; (step < samples) && (step < SAMPLE_RANGE); step++) {
-		kernel = gaussian(float(step), size);
-		final += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy + uv_step * step) * kernel;
-		final += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy - uv_step * step) * kernel;
-		weights += kernel * 2.;
+	float weight = gaussian(0., size);
+	float4 final = InputA.Sample(LinearClampSampler, vtx.texcoord0.xy) * weight;
+	float weights = weight;
+	for (int step = 1; (step < samples) && (step < SAMPLE_RANGE); step++) {
+		weight = gaussian(float(step), size);
+		final += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy + uv_step * step) * weight;
+		final += InputA.Sample(LinearClampSampler, vtx.texcoord0.xy - uv_step * step) * weight;
+		weights += weight * 2.;
 	}
 	final /= weights;
 

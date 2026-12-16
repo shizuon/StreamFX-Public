@@ -94,9 +94,10 @@ streamfx::obs::gs::effect::effect(std::string_view code, std::string_view name)
 
 	char*        error_buffer = nullptr;
 	gs_effect_t* effect       = gs_effect_create(code.data(), name.data(), &error_buffer);
+	std::unique_ptr<char, decltype(&bfree)> errors(error_buffer, bfree);
 
 	if (!effect) {
-		throw error_buffer ? std::runtime_error(error_buffer) : std::runtime_error("Unknown error during effect compile.");
+		throw std::runtime_error(errors ? errors.get() : "Unknown error during effect compile.");
 	}
 
 	reset(effect, [](gs_effect_t* ptr) { gs_effect_destroy(ptr); });

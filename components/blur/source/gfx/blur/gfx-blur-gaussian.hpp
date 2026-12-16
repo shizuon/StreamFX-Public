@@ -18,9 +18,9 @@
 namespace streamfx::gfx {
 	namespace blur {
 		class gaussian_data {
-			streamfx::obs::gs::effect            _effect;
-			std::shared_ptr<streamfx::gfx::util> _gfx_util;
-			std::map<size_t, std::vector<float>> _kernels;
+			streamfx::obs::gs::effect                   _effect;
+			std::shared_ptr<streamfx::gfx::util>        _gfx_util;
+			std::shared_ptr<streamfx::obs::gs::texture> _kernels;
 
 			public:
 			gaussian_data();
@@ -30,7 +30,7 @@ namespace streamfx::gfx {
 
 			std::shared_ptr<streamfx::gfx::util> get_gfx_util();
 
-			std::vector<float> const& get_kernel(std::size_t width);
+			void bind_kernel(std::size_t width);
 		};
 
 		class gaussian_factory : public ::streamfx::gfx::blur::ifactory {

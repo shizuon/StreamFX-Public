@@ -93,7 +93,7 @@ enum RotationOrder : int64_t {
 	ZYX = 5,
 };
 
-transform_instance::transform_instance(obs_data_t* data, obs_source_t* context) : obs::source_instance(data, context), _gfx_util(::streamfx::gfx::util::get()), _camera_mode(), _camera_fov(), _params(), _corners(), _standard_effect(), _transform_effect(), _sampler(), _cache_rendered(), _mipmap_enabled(), _source_rendered(), _source_size(), _update_mesh(true)
+transform_instance::transform_instance(obs_data_t* data, obs_source_t* context) : obs::source_instance(data, context), _gfx_util(::streamfx::gfx::util::get()), _camera_mode(), _camera_fov(), _params(), _corners(), _standard_effect(), _transform_effect(), _sampler(), _cache_rendered(), _mipmap_enabled(), _mipmap_rendered(), _source_rendered(), _source_size(), _update_mesh(true)
 {
 	{
 		auto gctx = obs::gs::context();
@@ -436,12 +436,16 @@ void transform_instance::video_render(gs_effect_t* effect)
 		return;
 	}
 
-	if (_mipmap_enabled) {
+	if (_mipmap_enabled && !_mipmap_rendered) {
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
 		streamfx::obs::gs::debug_marker gdm{streamfx::obs::gs::debug_color_convert, "Mipmap"};
 #endif
 
-		if (!_mipmap_texture || (_mipmap_texture->get_width() != cache_width) || (_mipmap_texture->get_height() != cache_height)) {
+		if (
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+			gs_get_device_type() != GS_DEVICE_METAL &&
+#endif
+			(!_mipmap_texture || (_mipmap_texture->get_width() != cache_width) || (_mipmap_texture->get_height() != cache_height))) {
 #if defined(ENABLE_PROFILING) && !defined(D_PLATFORM_MAC) && _DEBUG
 			streamfx::obs::gs::debug_marker gdr{streamfx::obs::gs::debug_color_allocate, "Allocate Mipmapped Texture"};
 #endif
@@ -484,8 +488,23 @@ void transform_instance::video_render(gs_effect_t* effect)
 			gs_ortho(-1., 1., -1., 1., -farZ, farZ);
 			break;
 		case transform_mode::PERSPECTIVE:
-			gs_perspective(_camera_fov, float(base_width) / float(base_height), nearZ, farZ);
-			gs_matrix_scale3f(1.0, 1.0, 1.0);
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+			if (gs_get_device_type() == GS_DEVICE_METAL) {
+				// OBS 33 Metal builds its frustum with columns but consumes row vectors.
+				// Supply the perspective matrix in view space and let ortho flip Y.
+				matrix4 perspective{};
+				perspective.y.y = 1.f / std::tan(float(D_DEG_TO_RAD(_camera_fov) * 0.5));
+				perspective.x.x = perspective.y.y * float(base_height) / float(base_width);
+				perspective.z.z = farZ / (nearZ - farZ);
+				perspective.z.w = -1.f;
+				perspective.t.z = nearZ * perspective.z.z;
+				gs_ortho(-1.f, 1.f, -1.f, 1.f, 0.f, 1.f);
+				gs_matrix_set(&perspective);
+			} else
+#endif
+			{
+				gs_perspective(_camera_fov, float(base_width) / float(base_height), nearZ, farZ);
+			}
 			gs_matrix_translate3f(0., 0., -1.0);
 			break;
 		case transform_mode::CORNER_PIN:

@@ -121,23 +121,11 @@ uniform float _300_EdgeThresholdMin<
 #define FxaaHalf4 FxaaFloat4
 #define FxaaInt2 int2
 #define FxaaUInt uint
-#define FxaaTex texture2d
-#ifdef GS_DEVICE_OPENGL
-	#define FxaaSat(x) clamp(x, 0., 1.)
-	#define FxaaTexTop(t, p) textureLod(t, p, 0.0)
-	#define FxaaTexOff(t, p, o, r) textureLodOffset(t, p, 0.0, o)
-#else
-	#define FxaaSat(x) saturate(x)
-	#define FxaaTexTop(t, p) t.SampleLevel(LinearClampSampler, p, 0.0)
-	#define FxaaTexOff(t, p, o, r) t.SampleLevel(LinearClampSampler, p, 0.0, o)
-#endif
+#define FxaaSat(x) clamp(x, 0., 1.)
+#define FxaaTexTop(t, p) t.SampleLevel(LinearClampSampler, p, 0.0)
+#define FxaaTexOff(t, p, o, r) t.SampleLevel(LinearClampSampler, (p) + float2(o) * (r), 0.0)
 
 // Actual Functionality starts here.
-FxaaUInt quality_stages() {
-	FxaaUInt stages = FxaaUInt(_000_QualityPreset) % 10u;
-	return 3u + stages;
-}
-
 FxaaFloat quality_value(in FxaaUInt stage) {
 	#ifdef GS_DEVICE_OPENGL
 	const FxaaFloat preset_00[12u] = FxaaFloat[12u]( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f);
@@ -212,40 +200,11 @@ FxaaFloat FxaaLuma(in FxaaFloat4 rgba) {
 	return RGBAtoYUVAf(rgba, RGB_YUV_709).r;
 }
 
-FxaaBool FxaaStep(in FxaaTex tex,
-			  inout FxaaBool doneN, inout FxaaFloat2 posN, inout FxaaFloat lumaEndN,
-			  inout FxaaBool doneP, inout FxaaFloat2 posP, inout FxaaFloat lumaEndP,
-			  out FxaaBool doneNP, in FxaaFloat2 offNP, in FxaaFloat lumaNN, in FxaaFloat gradientScaled,
-			  in FxaaFloat quality) {
-	if (!doneN) {
-		lumaEndN = FxaaLuma(FxaaTexTop(tex, posN)) - lumaNN * 0.5;
-	}
-	if (!doneP) {
-		lumaEndP = FxaaLuma(FxaaTexTop(tex, posP)) - lumaNN * 0.5;
-	}
-	doneN = abs(lumaEndN) >= gradientScaled;
-	doneP = abs(lumaEndP) >= gradientScaled;
-	if (!doneN) {
-		posN -= offNP * quality;
-	}
-	if (!doneP) {
-		posP += offNP * quality;
-	}
-	doneNP = (!doneN) || (!doneP);
-	return doneNP;
-}
-
 FxaaFloat4 FxaaPixelShader(
 	//
 	// Use noperspective interpolation here (turn off perspective interpolation).
 	// {xy} = center of pixel
 	FxaaFloat2 pos,
-	//
-	// Input color texture.
-	// {rgb_} = color in linear or perceptual color space
-	// if (FXAA_GREEN_AS_LUMA == 0)
-	//	 {___a} = luma in perceptual color space (not linear)
-	FxaaTex tex,
 	//
 	// Only used on FXAA Quality.
 	// This must be from a constant/uniform.
@@ -297,7 +256,7 @@ FxaaFloat4 FxaaPixelShader(
 	posM.y = pos.y;
 	#ifdef FXAA_GATHER4_ALPHA
 		#ifdef FXAA_DISCARD
-			FxaaFloat4 rgbyM = FxaaTexTop(tex, posM);
+			FxaaFloat4 rgbyM = FxaaTexTop(InputA, posM);
 			#ifndef FXAA_GREEN_AS_LUMA
 				#define lumaM rgbyM.w
 			#else
@@ -305,11 +264,11 @@ FxaaFloat4 FxaaPixelShader(
 			#endif
 		#endif
 		#ifndef FXAA_GREEN_AS_LUMA
-			FxaaFloat4 luma4A = FxaaTexAlpha4(tex, posM);
-			FxaaFloat4 luma4B = FxaaTexOffAlpha4(tex, posM, FxaaInt2(-1, -1));
+			FxaaFloat4 luma4A = FxaaTexAlpha4(InputA, posM);
+			FxaaFloat4 luma4B = FxaaTexOffAlpha4(InputA, posM, FxaaInt2(-1, -1));
 		#else
-			FxaaFloat4 luma4A = FxaaTexGreen4(tex, posM);
-			FxaaFloat4 luma4B = FxaaTexOffGreen4(tex, posM, FxaaInt2(-1, -1));
+			FxaaFloat4 luma4A = FxaaTexGreen4(InputA, posM);
+			FxaaFloat4 luma4B = FxaaTexOffGreen4(InputA, posM, FxaaInt2(-1, -1));
 		#endif
 		#ifdef FXAA_DISCARD
 			#define lumaM luma4A.w
@@ -321,16 +280,16 @@ FxaaFloat4 FxaaPixelShader(
 		#define lumaN luma4B.z
 		#define lumaW luma4B.x
 	#else
-		FxaaFloat4 rgbyM = FxaaTexTop(tex, posM);
+		FxaaFloat4 rgbyM = FxaaTexTop(InputA, posM);
 		#ifndef FXAA_GREEN_AS_LUMA
 			#define lumaM rgbyM.w
 		#else
 			#define lumaM rgbyM.y
 		#endif
-		FxaaFloat lumaS = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2( 0, 1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaE = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2( 1, 0), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaN = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2( 0,-1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaW = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(-1, 0), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaS = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2( 0, 1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaE = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2( 1, 0), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaN = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2( 0,-1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaW = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2(-1, 0), fxaaQualityRcpFrame.xy));
 	#endif
 		
 // ======================================== // Matches 3.11
@@ -358,13 +317,13 @@ FxaaFloat4 FxaaPixelShader(
 
 // ======================================== // Similar to 3.11
 	#ifndef FXAA_GATHER4_ALPHA
-		FxaaFloat lumaNW = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(-1,-1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaSE = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2( 1, 1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaNE = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2( 1,-1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaSW = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(-1, 1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaNW = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2(-1,-1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaSE = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2( 1, 1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaNE = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2( 1,-1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaSW = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2(-1, 1), fxaaQualityRcpFrame.xy));
 	#else
-		FxaaFloat lumaNE = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(1, -1), fxaaQualityRcpFrame.xy));
-		FxaaFloat lumaSW = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(-1, 1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaNE = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2(1, -1), fxaaQualityRcpFrame.xy));
+		FxaaFloat lumaSW = FxaaLuma(FxaaTexOff(InputA, posM, FxaaInt2(-1, 1), fxaaQualityRcpFrame.xy));
 	#endif
 
 // ======================================== // Matches 3.11
@@ -435,52 +394,30 @@ FxaaFloat4 FxaaPixelShader(
 	FxaaBool lumaMLTZero = lumaMM < 0.0;
 
 // ======================================== // Custom
-	uint stages = quality_stages();
+	uint stages = 3u + uint(_000_QualityPreset) % 10u;
 	FxaaBool doneN = false;
 	FxaaFloat2 posN = posB;
 	FxaaFloat lumaEndN = 0;
 	FxaaBool doneP = false;
 	FxaaFloat2 posP = posB;
 	FxaaFloat lumaEndP = 0;
-	FxaaBool doneNP = false;
-
-	FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(0u));
-	if ((stages >= 1u) && doneNP) {
-		FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(1u));
-		if ((stages >= 2u) && doneNP) {
-			FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(2u));
-			if ((stages >= 3u) && doneNP) {
-				FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(3u));
-				if ((stages >= 4u) && doneNP) {
-					FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(4u));
-					if ((stages >= 5u) && doneNP) {
-						FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(5u));
-						if ((stages >= 6u) && doneNP) {
-							FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(6u));
-							if ((stages >= 7u) && doneNP) {
-								FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(7u));
-								if ((stages >= 8u) && doneNP) {
-									FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(8u));
-									if ((stages >= 9u) && doneNP) {
-										FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(9u));
-										if ((stages >= 10u) && doneNP) {
-											FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(10u));
-											if ((stages >= 11u) && doneNP) {
-												FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(11u));
-// Present in FXAA 3.11, but not actually defined anywhere.												
-//												if ((stages >= 12u) && doneNP) {
-//													FxaaStep(tex, doneN, posN, lumaEndN, doneP, posP, lumaEndP, doneNP, offNP, lumaNN, gradientScaled, quality_value(12));
-//												}
-											}
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+	for (uint stage = 0u; stage <= stages && stage < 12u; ++stage) {
+		FxaaFloat quality = quality_value(stage);
+		if (!doneN) {
+			lumaEndN = FxaaLuma(FxaaTexTop(InputA, posN)) - lumaNN * 0.5;
 		}
+		if (!doneP) {
+			lumaEndP = FxaaLuma(FxaaTexTop(InputA, posP)) - lumaNN * 0.5;
+		}
+		doneN = abs(lumaEndN) >= gradientScaled;
+		doneP = abs(lumaEndP) >= gradientScaled;
+		if (!doneN) {
+			posN -= offNP * quality;
+		}
+		if (!doneP) {
+			posP += offNP * quality;
+		}
+		if (doneN && doneP) break;
 	}
 
 // ======================================== // Matches 3.11
@@ -509,9 +446,9 @@ FxaaFloat4 FxaaPixelShader(
 	if(!horzSpan) posM.x += pixelOffsetSubpix * lengthSign;
 	if( horzSpan) posM.y += pixelOffsetSubpix * lengthSign;
 	#ifdef FXAA_DISCARD
-		return FxaaTexTop(tex, posM);
+		return FxaaTexTop(InputA, posM);
 	#else
-		return FxaaFloat4(FxaaTexTop(tex, posM).xyz, lumaM);
+		return FxaaFloat4(FxaaTexTop(InputA, posM).xyz, lumaM);
 	#endif
 }
 
@@ -523,7 +460,6 @@ FxaaFloat4 FxaaPixelShader(
 FxaaFloat4 ProcessPixelShader(VertexInformation vtx) : TARGET {
 	return FxaaPixelShader(
 		vtx.texcoord0.xy,
-		InputA,
 		ViewSize.zw,
 		_100_SubpixelAliasingRemoval,
 		_200_EdgeThreshold,

@@ -104,8 +104,10 @@ struct VertData {
 #define TO_DEG(x) (x * (180./PI))
 
 VertData VSDefault(VertData vtx) {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	return vtx;
+	VertData vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vtx.uv;
+	return vert_out;
 }
 
 float2 rotate2D(float2 xy, float angle) {
@@ -155,7 +157,7 @@ bool compare_a_b(float time, float x, float dir) {
 
 float4 PSDefault(VertData vtx) : TARGET {
 	float ang = _100_Rotation + ((Random[0][1] - .5) * 2.) * _110_RotationRange;
-	float bars = max(_200_Bars + ((Random[2][1] - .5) * 2.) * _210_BarsRange, 1);
+	float bars = max(_200_Bars + ((Random[2][1] - .5) * 2.) * _210_BarsRange, 1.);
 
 	float2 ruv = (rotate2D(vtx.uv - .5, TO_RAD(ang)) + .5);
 

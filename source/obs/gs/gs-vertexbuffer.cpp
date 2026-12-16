@@ -291,7 +291,25 @@ gs_vertbuffer_t* streamfx::obs::gs::vertex_buffer::update(bool refreshGPU)
 {
 	if (refreshGPU) {
 		auto gctx = streamfx::obs::gs::context();
-		gs_vertexbuffer_flush_direct(_buffer.get(), _data.get());
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+		if (gs_get_device_type() == GS_DEVICE_METAL && _layers) {
+			// Metal fetches TEXCOORD as tightly packed float2, while StreamFX stores vec4.
+			auto data = *_data;
+			std::array<gs_tvertarray, MAXIMUM_UVW_LAYERS> layers;
+			std::vector<vec2> coords(data.num * _layers);
+			for (size_t layer = 0; layer < _layers; ++layer) {
+				auto uv = coords.data() + layer * data.num;
+				for (size_t i = 0; i < data.num; ++i)
+					vec2_set(&uv[i], _uvs[layer][i].x, _uvs[layer][i].y);
+				layers[layer] = {2, uv};
+			}
+			data.tvarray = layers.data();
+			gs_vertexbuffer_flush_direct(_buffer.get(), &data);
+		} else
+#endif
+		{
+			gs_vertexbuffer_flush_direct(_buffer.get(), _data.get());
+		}
 		_obs_data = gs_vertexbuffer_get_data(_buffer.get());
 	}
 	return _buffer.get();

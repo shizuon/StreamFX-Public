@@ -19,15 +19,17 @@ struct VertData {
 
 VertData vertex_program(VertData vd)
 {
-	vd.pos = mul(float4(vd.pos.xyz, 1.0), ViewProj);
-	return vd;
+	VertData vert_out;
+	vert_out.pos = mul(float4(vd.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vd.uv;
+	return vert_out;
 }
 
 // -------------------------------------------------------------------------------- //
 // Helpers
 // -------------------------------------------------------------------------------- //
-uint get_selector(VertData vd, int components) {
-	return uint(vd.uv.x * size * components) % components;
+int get_selector(VertData vd, int components) {
+	return int(vd.uv.x * size * components) % components;
 }
 
 // -------------------------------------------------------------------------------- //
@@ -55,7 +57,7 @@ technique PackGR { pass { vertex_shader = vertex_program(vd); pixel_shader = _Pa
 // Pack/Unpack RGB/BGR
 // -------------------------------------------------------------------------------- //
 float4 _PackRGB(VertData vd) : TARGET {
-	uint select = get_selector(vd, 3);
+	int select = get_selector(vd, 3);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).r, 0., 0., 1.);
 	} else if (select == 1) {
@@ -67,7 +69,7 @@ float4 _PackRGB(VertData vd) : TARGET {
 technique PackRGB { pass { vertex_shader = vertex_program(vd); pixel_shader = _PackRGB(vd); } }
 
 float4 _PackBGR(VertData vd) : TARGET {
-	uint select = get_selector(vd, 3);
+	int select = get_selector(vd, 3);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).b, 0., 0., 1.);
 	} else if (select == 1) {
@@ -83,7 +85,7 @@ technique PackBGR { pass { vertex_shader = vertex_program(vd); pixel_shader = _P
 // Pack/Unpack RGBA/ABGR
 // -------------------------------------------------------------------------------- //
 float4 _PackRGBA(VertData vd) : TARGET {
-	uint select = get_selector(vd, 4);
+	int select = get_selector(vd, 4);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).r, 0., 0., 1.);
 	} else if (select == 1) {
@@ -97,7 +99,7 @@ float4 _PackRGBA(VertData vd) : TARGET {
 technique PackRGBA { pass { vertex_shader = vertex_program(vd); pixel_shader = _PackRGBA(vd); } }
 
 float4 _PackABGR(VertData vd) : TARGET {
-	uint select = get_selector(vd, 4);
+	int select = get_selector(vd, 4);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).a, 0., 0., 1.);
 	} else if (select == 1) {
@@ -114,7 +116,7 @@ technique PackABGR { pass { vertex_shader = vertex_program(vd); pixel_shader = _
 // Pack/Unpack ARGB/BGRA
 // -------------------------------------------------------------------------------- //
 float4 _PackARGB(VertData vd) : TARGET {
-	uint select = get_selector(vd, 4);
+	int select = get_selector(vd, 4);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).a, 0., 0., 1.);
 	} else if (select == 1) {
@@ -128,7 +130,7 @@ float4 _PackARGB(VertData vd) : TARGET {
 technique PackARGB { pass { vertex_shader = vertex_program(vd); pixel_shader = _PackARGB(vd); } }
 
 float4 _PackBGRA(VertData vd) : TARGET {
-	uint select = get_selector(vd, 4);
+	int select = get_selector(vd, 4);
 	if (select == 0) {
 		return float4(image.Sample(pixelSampler, vd.uv).b, 0., 0., 1.);
 	} else if (select == 1) {

@@ -28,12 +28,16 @@ namespace streamfx::gfx {
 		streamfx::obs::gs::effect                        _effect;
 		std::shared_ptr<streamfx::gfx::util>             _gfx_util;
 
+#if defined(__APPLE__) && defined(GS_DEVICE_METAL)
+		std::unique_ptr<gs_stagesurf_t, decltype(&gs_stagesurface_destroy)> _stage{nullptr, gs_stagesurface_destroy};
+#endif
+
 		public:
 		~mipmapper();
 		mipmapper();
 
 		uint32_t calculate_max_mip_level(uint32_t width, uint32_t height);
 
-		void rebuild(std::shared_ptr<streamfx::obs::gs::texture> source, std::shared_ptr<streamfx::obs::gs::texture> target);
+		void rebuild(std::shared_ptr<streamfx::obs::gs::texture> source, std::shared_ptr<streamfx::obs::gs::texture>& target);
 	};
 } // namespace streamfx::gfx

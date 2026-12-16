@@ -66,13 +66,18 @@ struct VertexColorData {
 // Vertex Shaders
 //------------------------------------------------------------------------------
 VertexData DefaultVertexShader(VertexData vtx) {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexData vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vtx.uv;
+	return vert_out;
 };
 
 VertexColorData ColorVertexShader(VertexColorData vtx) {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexColorData vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.clr = vtx.clr;
+	vert_out.uv = vtx.uv;
+	return vert_out;
 };
 
 //------------------------------------------------------------------------------

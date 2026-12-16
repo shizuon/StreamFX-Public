@@ -20,8 +20,10 @@ struct VertexData {
 
 VertexData VSDefault(VertexData vtx)
 {
-	vtx.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
-	return vtx;
+	VertexData vert_out;
+	vert_out.pos = mul(float4(vtx.pos.xyz, 1.0), ViewProj);
+	vert_out.uv = vtx.uv;
+	return vert_out;
 }
 
 float4 PSDefault(VertexData vtx) : TARGET
