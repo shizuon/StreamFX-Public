@@ -222,7 +222,6 @@ void d3d11_instance::copy_from_obs(AVBufferRef*, uint32_t handle, uint64_t lock_
 	if (FAILED(mutex->ReleaseSync(*next_lock_key))) {
 		throw std::runtime_error("Failed to release lock on input texture.");
 	}
-
 }
 
 std::shared_ptr<AVFrame> d3d11_instance::avframe_from_obs(AVBufferRef* frames, uint32_t handle, uint64_t lock_key, uint64_t* next_lock_key)

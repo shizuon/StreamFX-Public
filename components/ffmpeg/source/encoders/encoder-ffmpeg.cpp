@@ -61,6 +61,14 @@ using namespace streamfx::encoder::ffmpeg;
 
 enum class keyframe_type { SECONDS, FRAMES };
 
+static std::shared_ptr<AVPacket> allocate_packet()
+{
+	auto packet = std::shared_ptr<AVPacket>(av_packet_alloc(), [](AVPacket* ptr) { av_packet_free(&ptr); });
+	if (!packet)
+		throw std::bad_alloc();
+	return packet;
+}
+
 ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool is_hw)
 	: encoder_instance(settings, self, is_hw),
 
@@ -68,11 +76,11 @@ ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool
 
 	  _codec(_factory->get_avcodec()), _context(nullptr), _handler(ffmpeg_manager::instance()->get_handler(_codec->name)),
 
-	  _scaler(), _packet(),
+	  _scaler(), _packet(allocate_packet()),
 
 	  _hwapi(), _hwinst(),
 
-	  _lag_in_frames(0), _sent_frames(0), _have_first_frame(false), _extra_data(), _sei_data(),
+	  _have_first_frame(false), _extra_data(), _sei_data(),
 
 	  _free_frames(), _used_frames(), _free_frames_last_used()
 {
@@ -105,11 +113,6 @@ ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool
 		throw std::runtime_error("Failed to create encoder context.");
 	}
 
-	// FFmpeg supplies the packet data when a packet is received.
-	_packet = {av_packet_alloc(), [](AVPacket* ptr) { av_packet_free(&ptr); }};
-	if (!_packet)
-		throw std::bad_alloc();
-
 	// Initialize
 	if (is_hw) {
 		initialize_hw(settings);
@@ -141,19 +144,14 @@ ffmpeg_instance::~ffmpeg_instance()
 	auto gctx = streamfx::obs::gs::context();
 	if (_context) {
 		// Flush encoders that require it.
-		if ((_codec->capabilities & AV_CODEC_CAP_DELAY) != 0) {
-			avcodec_send_frame(_context, nullptr);
-			while (avcodec_receive_packet(_context, _packet.get()) >= 0) {
-				avcodec_send_frame(_context, nullptr);
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			}
+		if ((_codec->capabilities & AV_CODEC_CAP_DELAY) && avcodec_send_frame(_context, nullptr) == 0) {
+			while (avcodec_receive_packet(_context, _packet.get()) == 0)
+				av_packet_unref(_packet.get());
 		}
 
 		// Close and free context.
 		avcodec_free_context(&_context);
 	}
-
-	av_packet_unref(_packet.get());
 
 	_scaler.finalize();
 }
@@ -179,6 +177,8 @@ void ffmpeg_instance::migrate(obs_data_t* settings, uint64_t version)
 
 bool ffmpeg_instance::update(obs_data_t* settings)
 {
+	const bool is_open = avcodec_is_open(_context) != 0;
+
 	bool support_reconfig           = false;
 	bool support_reconfig_threads   = false;
 	bool support_reconfig_gpu       = false;
@@ -187,13 +187,13 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 		support_reconfig = _handler->is_reconfigurable(_factory, support_reconfig_threads, support_reconfig_gpu, support_reconfig_keyframes);
 	}
 
-	if (!_context->internal) {
+	if (!is_open) {
 		// FFmpeg Options
 		_context->debug                 = 0;
 		_context->strict_std_compliance = FF_COMPLIANCE_NORMAL;
 	}
 
-	if (!_context->internal || (support_reconfig && support_reconfig_threads)) {
+	if (!is_open || (support_reconfig && support_reconfig_threads)) {
 		/// Threading
 		if (!_hwinst) {
 			_context->thread_type = 0;
@@ -213,22 +213,17 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 			} else {
 				_context->thread_count = 1;
 			}
-
-			// Frame Delay (Lag In Frames)
-			_context->delay = _context->thread_count;
-		} else {
-			_context->delay = 0;
 		}
 	}
 
-	if (!_context->internal || (support_reconfig && support_reconfig_gpu)) {
+	if (!is_open || (support_reconfig && support_reconfig_gpu)) {
 		// Apply GPU Selection
 		if (!_hwinst && ::streamfx::ffmpeg::tools::can_hardware_encode(_codec)) {
 			av_opt_set_int(_context, "gpu", (int)obs_data_get_int(settings, ST_KEY_FFMPEG_GPU), AV_OPT_SEARCH_CHILDREN);
 		}
 	}
 
-	if (!_context->internal || (support_reconfig && support_reconfig_keyframes)) {
+	if (!is_open || (support_reconfig && support_reconfig_keyframes)) {
 		// Keyframes
 		if (_handler && _handler->has_keyframes(_factory)) {
 			// Key-Frame Options
@@ -250,7 +245,7 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 		}
 	}
 
-	if (!_context->internal || support_reconfig) {
+	if (!is_open || support_reconfig) {
 		// Handler Options
 		if (_handler)
 			_handler->update(this->_factory, this, settings);
@@ -268,7 +263,7 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 	}
 
 	// Handler Logging
-	if (!_context->internal || support_reconfig) {
+	if (!is_open || support_reconfig) {
 		DLOG_INFO("[%s] Configuration:", _codec->name);
 		DLOG_INFO("[%s]   FFmpeg:", _codec->name);
 		DLOG_INFO("[%s]     Custom Settings: %s", _codec->name, obs_data_get_string(settings, ST_KEY_FFMPEG_CUSTOMSETTINGS));
@@ -325,10 +320,11 @@ bool ffmpeg_instance::encode_video(struct encoder_frame* frame, struct encoder_p
 		vframe->color_trc       = _context->color_trc;
 		vframe->pts             = frame->pts;
 
+		const auto* linesize = reinterpret_cast<const int*>(frame->linesize);
 		if ((_scaler.is_source_full_range() == _scaler.is_target_full_range()) && (_scaler.get_source_colorspace() == _scaler.get_target_colorspace()) && (_scaler.get_source_format() == _scaler.get_target_format())) {
-			av_image_copy(vframe->data, vframe->linesize, frame->data, reinterpret_cast<const int*>(frame->linesize), _context->pix_fmt, vframe->width, vframe->height);
+			av_image_copy(vframe->data, vframe->linesize, frame->data, linesize, _context->pix_fmt, vframe->width, vframe->height);
 		} else {
-			int res = _scaler.convert(reinterpret_cast<uint8_t**>(frame->data), reinterpret_cast<int*>(frame->linesize), 0, _context->height, vframe->data, vframe->linesize);
+			int res = _scaler.convert(frame->data, linesize, 0, _context->height, vframe->data, vframe->linesize);
 			if (res <= 0) {
 				DLOG_ERROR("Failed to convert frame: %s (%" PRId32 ").", ::streamfx::ffmpeg::tools::get_error_description(res), res);
 				return false;
@@ -336,10 +332,7 @@ bool ffmpeg_instance::encode_video(struct encoder_frame* frame, struct encoder_p
 		}
 	}
 
-	if (!encode_avframe(vframe, packet, received_packet))
-		return false;
-
-	return true;
+	return encode_avframe(vframe, packet, received_packet);
 }
 
 bool ffmpeg_instance::encode_video(uint32_t handle, int64_t pts, uint64_t lock_key, uint64_t* next_key, struct encoder_packet* packet, bool* received_packet)
@@ -365,10 +358,7 @@ bool ffmpeg_instance::encode_video(uint32_t handle, int64_t pts, uint64_t lock_k
 	vframe->color_trc       = _context->color_trc;
 	vframe->pts             = pts;
 
-	if (!encode_avframe(vframe, packet, received_packet))
-		return false;
-
-	return true;
+	return encode_avframe(vframe, packet, received_packet);
 #else
 	return false;
 #endif
@@ -384,7 +374,10 @@ void ffmpeg_instance::initialize_sw(obs_data_t* settings)
 	AVPixelFormat pix_fmt_target = AV_PIX_FMT_NONE;
 	{
 		if (auto formats = ::streamfx::ffmpeg::tools::get_supported_pixel_formats(_codec)) {
-			pix_fmt_target = ::streamfx::ffmpeg::tools::get_least_lossy_format(formats, pix_fmt_source);
+			auto software_formats = ::streamfx::ffmpeg::tools::get_software_formats(formats);
+			if (software_formats.front() == AV_PIX_FMT_NONE)
+				throw std::runtime_error("Encoder does not support software frames.");
+			pix_fmt_target = ::streamfx::ffmpeg::tools::get_least_lossy_format(software_formats.data(), pix_fmt_source);
 		} else { // If there are no supported formats, just pass in the current one.
 			pix_fmt_target = pix_fmt_source;
 		}
@@ -539,16 +532,14 @@ void ffmpeg_instance::get_video_info(struct video_scale_info* info)
 
 int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet* packet)
 {
-	int res = 0;
-
-	av_packet_unref(_packet.get());
-
-	{
+	if (!_pending_packets.empty()) {
+		_packet = std::move(_pending_packets.front());
+		_pending_packets.pop();
+	} else {
 		auto gctx = streamfx::obs::gs::context();
-		res       = avcodec_receive_packet(_context, _packet.get());
-	}
-	if (res != 0) {
-		return res;
+		int  res  = avcodec_receive_packet(_context, _packet.get());
+		if (res < 0)
+			return res;
 	}
 
 	if (!_have_first_frame) {
@@ -574,7 +565,6 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 			bfree(tmp_packet);
 			bfree(tmp_header);
 			bfree(tmp_sei);
-
 		} else if (_context->extradata != nullptr) {
 			_extra_data.resize(static_cast<size_t>(_context->extradata_size));
 			std::memcpy(_extra_data.data(), _context->extradata, static_cast<size_t>(_context->extradata_size));
@@ -652,7 +642,7 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 			push_free_frame(frame);
 	}
 
-	return res;
+	return 0;
 }
 
 int ffmpeg_instance::send_frame(std::shared_ptr<AVFrame> const frame)
@@ -671,75 +661,30 @@ int ffmpeg_instance::send_frame(std::shared_ptr<AVFrame> const frame)
 
 bool ffmpeg_instance::encode_avframe(std::shared_ptr<AVFrame> frame, encoder_packet* packet, bool* received_packet)
 {
-	bool sent_frame  = false;
-	bool recv_packet = false;
-	bool should_lag  = (_sent_frames >= _lag_in_frames);
-
-	auto loop_begin = std::chrono::high_resolution_clock::now();
-	auto loop_end   = loop_begin + std::chrono::milliseconds(50);
-
-	while ((!sent_frame || (should_lag && !recv_packet)) && !(std::chrono::high_resolution_clock::now() > loop_end)) {
-		bool eagain_is_stupid = false;
-
-		if (!sent_frame) {
-			int res = send_frame(frame);
-			switch (res) {
-			case 0:
-				sent_frame = true;
-				frame      = nullptr;
-				break;
-			case AVERROR(EAGAIN):
-				// This means we should call receive_packet again, but what do we do with that data?
-				// Why can't we queue on both? Do I really have to implement threading for this stuff?
-				if (*received_packet == true) {
-					DLOG_WARNING("Skipped frame due to EAGAIN when a packet was already returned.");
-					sent_frame = true;
-				}
-				eagain_is_stupid = true;
-				break;
-			case AVERROR_EOF:
-				DLOG_ERROR("Skipped frame due to end of stream.");
-				sent_frame = true;
-				break;
-			default:
-				DLOG_ERROR("Failed to encode frame: %s (%" PRId32 ").", ::streamfx::ffmpeg::tools::get_error_description(res), res);
-				return false;
-			}
+	// FFmpeg may require several packets to be read before accepting input.
+	// Keep them in order because OBS accepts one packet per callback.
+	int res = send_frame(frame);
+	while (res == AVERROR(EAGAIN)) {
+		auto pending = allocate_packet();
+		{
+			auto gctx = streamfx::obs::gs::context();
+			res       = avcodec_receive_packet(_context, pending.get());
 		}
-
-		if (!recv_packet) {
-			int res = receive_packet(received_packet, packet);
-			switch (res) {
-			case 0:
-				recv_packet = true;
-				break;
-			case AVERROR_EOF:
-				DLOG_ERROR("Received end of file.");
-				recv_packet = true;
-				break;
-			case AVERROR(EAGAIN):
-				if (sent_frame) {
-					recv_packet = true;
-				}
-				if (eagain_is_stupid) {
-					DLOG_ERROR("Both send and recieve returned EAGAIN, encoder is broken.");
-					return false;
-				}
-				break;
-			default:
-				DLOG_ERROR("Failed to receive packet: %s (%" PRId32 ").", ::streamfx::ffmpeg::tools::get_error_description(res), res);
-				return false;
-			}
-		}
-
-		if (!sent_frame || !recv_packet) {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
+		if (res < 0)
+			break;
+		_pending_packets.push(std::move(pending));
+		res = send_frame(frame);
+	}
+	if (res == 0) {
+		res = receive_packet(received_packet, packet);
+		if (res == AVERROR(EAGAIN))
+			return true;
 	}
 
-	if (!sent_frame)
-		push_free_frame(frame);
-
+	if (res < 0) {
+		DLOG_ERROR("Failed to encode frame: %s (%" PRId32 ").", ::streamfx::ffmpeg::tools::get_error_description(res), res);
+		return false;
+	}
 	return true;
 }
 
@@ -917,7 +862,7 @@ ffmpeg_factory::ffmpeg_factory(ffmpeg_manager* manager, const AVCodec* codec) : 
 		_handler->adjust_info(this, _id, _name, _codec);
 
 		// Add texture capability for hardware encoders.
-		if (_handler->is_hardware(this)) {
+		if (_handler->is_hardware(this) && ::streamfx::ffmpeg::tools::can_hardware_encode(_avcodec)) {
 			_info.caps |= OBS_ENCODER_CAP_PASS_TEXTURE;
 		}
 	} else {

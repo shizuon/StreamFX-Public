@@ -10,6 +10,9 @@
 
 #include "warning-disable.hpp"
 #include <array>
+extern "C" {
+#include <libavutil/macros.h>
+}
 #include "warning-enable.hpp"
 
 using namespace streamfx::encoder::ffmpeg;
@@ -64,7 +67,14 @@ void prores_aw::properties(ffmpeg_factory* factory, ffmpeg_instance* instance, o
 void prores_aw::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_t* settings)
 {
 	if (instance) {
-		instance->get_avcodeccontext()->profile = static_cast<int>(obs_data_get_int(settings, S_CODEC_PRORES_PROFILE));
+		// OBS passes codec_type to the MOV muxer separately from the encoder profile.
+		static constexpr std::array<uint32_t, static_cast<size_t>(profile::_COUNT)> tags{
+			MKBETAG('a', 'p', 'c', 'o'), MKBETAG('a', 'p', 'c', 's'), MKBETAG('a', 'p', 'c', 'n'),
+			MKBETAG('a', 'p', 'c', 'h'), MKBETAG('a', 'p', '4', 'h'), MKBETAG('a', 'p', '4', 'x'),
+		};
+		const auto selected = obs_data_get_int(settings, S_CODEC_PRORES_PROFILE);
+		obs_data_set_int(settings, "codec_type", tags.at(static_cast<size_t>(selected)));
+		instance->get_avcodeccontext()->profile = static_cast<int>(selected);
 	}
 }
 

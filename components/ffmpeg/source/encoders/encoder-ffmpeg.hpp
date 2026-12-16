@@ -41,12 +41,11 @@ namespace streamfx::encoder::ffmpeg {
 
 		::streamfx::ffmpeg::swscale _scaler;
 		std::shared_ptr<AVPacket>   _packet;
+		std::queue<std::shared_ptr<AVPacket>> _pending_packets;
 
 		std::shared_ptr<::streamfx::ffmpeg::hwapi::base>     _hwapi;
 		std::shared_ptr<::streamfx::ffmpeg::hwapi::instance> _hwinst;
 
-		std::size_t _lag_in_frames;
-		std::size_t _sent_frames;
 		std::size_t _framerate_divisor;
 
 		// Extra Data

@@ -41,5 +41,4 @@ namespace streamfx::encoder::codec::hevc {
 		L6_2    = 186,
 		UNKNOWN = -1,
 	};
-
 } // namespace streamfx::encoder::codec::hevc

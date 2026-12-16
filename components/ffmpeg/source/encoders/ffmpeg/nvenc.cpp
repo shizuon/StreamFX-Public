@@ -129,11 +129,11 @@ bool nvenc::is_available()
 void nvenc::defaults(ffmpeg_factory* factory, obs_data_t* settings)
 {
 	obs_data_set_default_string(settings, ST_KEY_PRESET, "default");
-	obs_data_set_default_string(settings, ST_I18N_TUNE, "hq");
+	obs_data_set_default_string(settings, ST_KEY_TUNE, "hq");
 
 	obs_data_set_default_string(settings, ST_KEY_RATECONTROL_MODE, "cbr");
 	obs_data_set_default_int(settings, ST_KEY_RATECONTROL_TWOPASS, -1);
-	obs_data_set_default_int(settings, ST_KEY_RATECONTROL_MULTIPASS, -1);
+	obs_data_set_default_string(settings, ST_KEY_RATECONTROL_MULTIPASS, "");
 	obs_data_set_default_int(settings, ST_KEY_RATECONTROL_LOOKAHEAD, -1);
 	obs_data_set_default_int(settings, ST_KEY_RATECONTROL_ADAPTIVEI, -1);
 	obs_data_set_default_int(settings, ST_KEY_RATECONTROL_ADAPTIVEB, -1);
@@ -531,13 +531,17 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 	auto codec   = factory->get_avcodec();
 	auto context = instance->get_avcodeccontext();
 
-	if (const char* v = obs_data_get_string(settings, ST_KEY_PRESET); !context->internal && (v != nullptr) && (v[0] != '\0')) {
+	const bool is_open = avcodec_is_open(context) != 0;
+	if (const char* v = obs_data_get_string(settings, ST_KEY_PRESET); !is_open && (v != nullptr) && (v[0] != '\0')) {
 		av_opt_set(context->priv_data, "preset", v, AV_OPT_SEARCH_CHILDREN);
+	}
+	if (const char* v = obs_data_get_string(settings, ST_KEY_TUNE); !is_open && v && *v) {
+		av_opt_set(context->priv_data, "tune", v, AV_OPT_SEARCH_CHILDREN);
 	}
 
 	{ // Rate Control
 		const char* v = obs_data_get_string(settings, ST_KEY_RATECONTROL_MODE);
-		if (!context->internal && (v != nullptr) && (v[0] != '\0')) {
+		if (!is_open && (v != nullptr) && (v[0] != '\0')) {
 			av_opt_set(context->priv_data, "rc", v, AV_OPT_SEARCH_CHILDREN);
 		}
 
@@ -550,7 +554,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 		if (v && is_cbr(v)) {
 			have_bitrate = true;
 
-			if (!context->internal)
+			if (!is_open)
 				av_opt_set_int(context->priv_data, "cbr", 1, AV_OPT_SEARCH_CHILDREN);
 
 			// Support for OBS Studio
@@ -562,7 +566,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 			have_qp_limits     = true;
 			have_qp            = true;
 
-			if (!context->internal)
+			if (!is_open)
 				av_opt_set_int(context->priv_data, "cbr", 0, AV_OPT_SEARCH_CHILDREN);
 
 			// Support for OBS Studio
@@ -570,7 +574,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 		} else if (v && is_cqp(v)) {
 			have_qp = true;
 
-			if (!context->internal)
+			if (!is_open)
 				av_opt_set_int(context->priv_data, "cbr", 0, AV_OPT_SEARCH_CHILDREN);
 
 			// Support for OBS Studio
@@ -582,11 +586,11 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 			have_qp_limits     = true;
 			have_qp            = true;
 
-			if (!context->internal)
+			if (!is_open)
 				av_opt_set_int(context->priv_data, "cbr", 0, AV_OPT_SEARCH_CHILDREN);
 		}
 
-		if (!context->internal) {
+		if (!is_open) {
 			if (streamfx::ffmpeg::tools::avoption_exists(context->priv_data, "multipass")) {
 				// Multi-Pass
 				if (const char* v2 = obs_data_get_string(settings, ST_KEY_RATECONTROL_MULTIPASS); (v2 != nullptr) && (v2[0] != '\0')) {
@@ -658,7 +662,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 			context->rc_buffer_size = 0;
 		}
 
-		if (!context->internal) {
+		if (!is_open) {
 			// Quality Limits
 			if (have_qp_limits) {
 				if (int qmin = static_cast<int>(obs_data_get_int(settings, ST_KEY_RATECONTROL_QP_MINIMUM)); qmin > -1)
@@ -691,7 +695,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 		}
 	}
 
-	if (!context->internal) { // AQ
+	if (!is_open) { // AQ
 		int64_t saq = obs_data_get_int(settings, ST_KEY_AQ_SPATIAL);
 		int64_t taq = obs_data_get_int(settings, ST_KEY_AQ_TEMPORAL);
 
@@ -711,7 +715,7 @@ void nvenc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_
 				av_opt_set_int(context->priv_data, "aq-strength", static_cast<int>(aqs), AV_OPT_SEARCH_CHILDREN);
 	}
 
-	if (!context->internal) { // Other
+	if (!is_open) { // Other
 		if (int64_t bf = obs_data_get_int(settings, ST_KEY_OTHER_BFRAMES); bf > -1)
 			av_opt_set_int(context, "bf", bf, AV_OPT_SEARCH_CHILDREN);
 
@@ -746,11 +750,9 @@ void nvenc::override_update(ffmpeg_factory* factory, ffmpeg_instance* instance, 
 
 	int64_t rclookahead = 0;
 	int64_t surfaces    = 0;
-	int64_t async_depth = 0;
 
 	av_opt_get_int(context, "rc-lookahead", AV_OPT_SEARCH_CHILDREN, &rclookahead);
 	av_opt_get_int(context, "surfaces", AV_OPT_SEARCH_CHILDREN, &surfaces);
-	av_opt_get_int(context, "async_depth", AV_OPT_SEARCH_CHILDREN, &async_depth);
 
 	// Calculate and set the number of surfaces to allocate (if not user overridden).
 	if (surfaces == 0) {
@@ -765,9 +767,6 @@ void nvenc::override_update(ffmpeg_factory* factory, ffmpeg_instance* instance, 
 
 		av_opt_set_int(context, "surfaces", surfaces, AV_OPT_SEARCH_CHILDREN);
 	}
-
-	// Set delay
-	context->delay = std::min<int>(std::max<int>(static_cast<int>(async_depth), 3), static_cast<int>(surfaces - 1));
 }
 
 void nvenc::log(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data_t* settings)
@@ -919,7 +918,7 @@ void nvenc_h264::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_
 
 	nvenc::update(factory, instance, settings);
 
-	if (!context->internal) {
+	if (!avcodec_is_open(context)) {
 		if (const char* v = obs_data_get_string(settings, ST_KEY_H264_PROFILE); v && (v[0] != '\0')) {
 			av_opt_set(context->priv_data, "profile", v, AV_OPT_SEARCH_CHILDREN);
 		}
@@ -1113,7 +1112,7 @@ void nvenc_hevc::update(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_
 
 	nvenc::update(factory, instance, settings);
 
-	if (!context->internal) {
+	if (!avcodec_is_open(context)) {
 		if (const char* v = obs_data_get_string(settings, ST_KEY_H265_PROFILE); v && (v[0] != '\0')) {
 			av_opt_set(context->priv_data, "profile", v, AV_OPT_SEARCH_CHILDREN);
 		}
