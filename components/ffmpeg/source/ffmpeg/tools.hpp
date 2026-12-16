@@ -28,6 +28,7 @@ namespace streamfx::ffmpeg::tools {
 	AVPixelFormat obs_videoformat_to_avpixelformat(video_format v);
 	video_format  avpixelformat_to_obs_videoformat(AVPixelFormat v);
 
+	const AVPixelFormat* get_supported_pixel_formats(const AVCodec* codec);
 	AVPixelFormat get_least_lossy_format(const AVPixelFormat* haystack, AVPixelFormat needle);
 
 	AVColorRange                  obs_to_av_color_range(video_range_type v);
@@ -61,6 +62,6 @@ namespace streamfx::ffmpeg::tools {
 
 	const char* avoption_name_from_unit_value(const void* obj, std::string_view unit, int64_t value);
 
-	void avoption_list_add_entries(const void* obj, std::string_view unit, std::function<void(const AVOption*)> inserter = nullptr);
+	void avoption_list_add_entries(void* obj, const char* name, std::function<void(const AVOption*)> inserter);
 
 } // namespace streamfx::ffmpeg::tools

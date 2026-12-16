@@ -47,7 +47,7 @@ void streamfx::util::threadpool::task::run()
 			_callback(_data);
 		} catch (const std::exception& ex) {
 			D_LOG_ERROR("Unhandled exception in Task: %s.", ex.what());
-			_failed = false;
+			_failed = true;
 		} catch (...) {
 			D_LOG_ERROR("Unhandled exception in Task.", nullptr);
 			_failed = true;

@@ -6,6 +6,12 @@ cmake_minimum_required(VERSION 3.26)
 project("NVIDIA")
 list(APPEND CMAKE_MESSAGE_INDENT "[${PROJECT_NAME}] ")
 
+streamfx_add_component("NVIDIA")
+if(NOT D_PLATFORM_WINDOWS)
+    streamfx_disable_component("NVIDIA" REASON "NVIDIA integration requires Windows with Direct3D 11.")
+    return()
+endif()
+
 #- NVIDIA Audio Effects SDK
 if(NOT TARGET NVIDIA::AFX)
     add_library(NVIDIA::AFX IMPORTED INTERFACE)
@@ -35,14 +41,9 @@ if(NOT TARGET NVIDIA::VFX)
     )
 endif()
 
-streamfx_add_component("NVIDIA")
 target_link_libraries(${COMPONENT_TARGET}
     PRIVATE
         NVIDIA::AFX
         NVIDIA::AR
         NVIDIA::VFX
 )
-
-if(NOT D_PLATFORM_WINDOWS)
-    streamfx_disable_component("NVIDIA" REASON "NVIDIA integration is (currently) only available for Windows under Direct3D11.")
-endif()

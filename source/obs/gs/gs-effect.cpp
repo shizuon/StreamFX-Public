@@ -42,6 +42,9 @@ static std::string load_file_as_code(const std::filesystem::path& shader_file, b
 			shader_stream << "#define GS_DEVICE_DIRECT3D_11" << std::endl;
 			shader_stream << "#define GS_DEVICE_DIRECT3D" << std::endl;
 			break;
+		case GS_DEVICE_METAL:
+			shader_stream << "#define GS_DEVICE_METAL" << std::endl;
+			break;
 		case GS_DEVICE_OPENGL:
 			shader_stream << "#define GS_DEVICE_OPENGL" << std::endl;
 			break;

@@ -8,24 +8,26 @@
 
 #include "encoder-ffmpeg.hpp"
 #include "strings.hpp"
-#include "codecs/hevc.hpp"
 #include "ffmpeg/tools.hpp"
 #include "obs/gs/gs-helper.hpp"
 #include "plugin.hpp"
 
 #include "warning-disable.hpp"
+#include <algorithm>
 #include <sstream>
 #include "warning-enable.hpp"
 
 extern "C" {
 #include "warning-disable.hpp"
 #include <obs-avc.h>
+#include <obs-hevc.h>
 #include "warning-enable.hpp"
 
 #include "warning-disable.hpp"
 #include <libavcodec/avcodec.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include "warning-enable.hpp"
@@ -56,7 +58,6 @@ extern "C" {
 #define ST_KEY_KEYFRAMES_INTERVAL_FRAMES "KeyFrames.Interval.Frames"
 
 using namespace streamfx::encoder::ffmpeg;
-using namespace streamfx::encoder::codec;
 
 enum class keyframe_type { SECONDS, FRAMES };
 
@@ -96,15 +97,18 @@ ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool
 	}
 
 	// Initialize context.
-	_context = avcodec_alloc_context3(_codec);
+	auto free_context = [](AVCodecContext* ctx) { avcodec_free_context(&ctx); };
+	std::unique_ptr<AVCodecContext, decltype(free_context)> context(avcodec_alloc_context3(_codec), free_context);
+	_context = context.get();
 	if (!_context) {
 		DLOG_ERROR("Failed to create context for encoder '%s'.", _codec->name);
 		throw std::runtime_error("Failed to create encoder context.");
 	}
 
-	// Allocate a small packet for later use.
+	// FFmpeg supplies the packet data when a packet is received.
 	_packet = {av_packet_alloc(), [](AVPacket* ptr) { av_packet_free(&ptr); }};
-	av_new_packet(_packet.get(), 8 * 1024 * 1024); // 8 MiB is usually enough for compressed data.
+	if (!_packet)
+		throw std::bad_alloc();
 
 	// Initialize
 	if (is_hw) {
@@ -114,9 +118,8 @@ ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool
 	}
 
 	{ // Set up framerate division.
-		_framerate_divisor = obs_data_get_int(settings, ST_KEY_FFMPEG_FRAMERATE);
+		_framerate_divisor = static_cast<size_t>(std::max<int64_t>(1, obs_data_get_int(settings, ST_KEY_FFMPEG_FRAMERATE)));
 
-		_context->ticks_per_frame = 1;
 		_context->time_base.num *= _framerate_divisor;
 		_context->framerate.den *= _framerate_divisor;
 	}
@@ -130,6 +133,7 @@ ffmpeg_instance::ffmpeg_instance(obs_data_t* settings, obs_encoder_t* self, bool
 	if (res < 0) {
 		throw std::runtime_error(::streamfx::ffmpeg::tools::get_error_description(res));
 	}
+	context.release();
 }
 
 ffmpeg_instance::~ffmpeg_instance()
@@ -200,7 +204,7 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 				_context->thread_type |= FF_THREAD_SLICE;
 			}
 			if (_context->thread_type != 0) {
-				int64_t threads = obs_data_get_int(settings, ST_I18N_FFMPEG_THREADS);
+				int64_t threads = obs_data_get_int(settings, ST_KEY_FFMPEG_THREADS);
 				if (threads > 0) {
 					_context->thread_count = static_cast<int>(threads);
 				} else {
@@ -298,36 +302,6 @@ bool ffmpeg_instance::update(obs_data_t* settings)
 	return true;
 }
 
-static inline void copy_data(encoder_frame* frame, AVFrame* vframe)
-{
-	int h_chroma_shift, v_chroma_shift;
-	av_pix_fmt_get_chroma_sub_sample(static_cast<AVPixelFormat>(vframe->format), &h_chroma_shift, &v_chroma_shift);
-
-	for (std::size_t idx = 0; idx < MAX_AV_PLANES; idx++) {
-		if (!frame->data[idx] || !vframe->data[idx])
-			continue;
-
-		std::size_t plane_height = static_cast<size_t>(vframe->height) >> (idx ? v_chroma_shift : 0);
-
-		if (static_cast<uint32_t>(vframe->linesize[idx]) == frame->linesize[idx]) {
-			std::memcpy(vframe->data[idx], frame->data[idx], frame->linesize[idx] * plane_height);
-		} else {
-			std::size_t ls_in  = static_cast<size_t>(frame->linesize[idx]);
-			std::size_t ls_out = static_cast<size_t>(vframe->linesize[idx]);
-			std::size_t bytes  = ls_in < ls_out ? ls_in : ls_out;
-
-			uint8_t* to   = vframe->data[idx];
-			uint8_t* from = frame->data[idx];
-
-			for (std::size_t y = 0; y < plane_height; y++) {
-				std::memcpy(to, from, bytes);
-				to += ls_out;
-				from += ls_in;
-			}
-		}
-	}
-}
-
 bool ffmpeg_instance::encode_audio(struct encoder_frame* frame, struct encoder_packet* packet, bool* received_packet)
 {
 	throw std::logic_error("The method or operation is not implemented.");
@@ -352,7 +326,7 @@ bool ffmpeg_instance::encode_video(struct encoder_frame* frame, struct encoder_p
 		vframe->pts             = frame->pts;
 
 		if ((_scaler.is_source_full_range() == _scaler.is_target_full_range()) && (_scaler.get_source_colorspace() == _scaler.get_target_colorspace()) && (_scaler.get_source_format() == _scaler.get_target_format())) {
-			copy_data(frame, vframe.get());
+			av_image_copy(vframe->data, vframe->linesize, frame->data, reinterpret_cast<const int*>(frame->linesize), _context->pix_fmt, vframe->width, vframe->height);
 		} else {
 			int res = _scaler.convert(reinterpret_cast<uint8_t**>(frame->data), reinterpret_cast<int*>(frame->linesize), 0, _context->height, vframe->data, vframe->linesize);
 			if (res <= 0) {
@@ -394,8 +368,6 @@ bool ffmpeg_instance::encode_video(uint32_t handle, int64_t pts, uint64_t lock_k
 	if (!encode_avframe(vframe, packet, received_packet))
 		return false;
 
-	*next_key = lock_key;
-
 	return true;
 #else
 	return false;
@@ -411,8 +383,8 @@ void ffmpeg_instance::initialize_sw(obs_data_t* settings)
 	AVPixelFormat pix_fmt_source = ::streamfx::ffmpeg::tools::obs_videoformat_to_avpixelformat(voi->format);
 	AVPixelFormat pix_fmt_target = AV_PIX_FMT_NONE;
 	{
-		if (_codec->pix_fmts) {
-			pix_fmt_target = ::streamfx::ffmpeg::tools::get_least_lossy_format(_codec->pix_fmts, pix_fmt_source);
+		if (auto formats = ::streamfx::ffmpeg::tools::get_supported_pixel_formats(_codec)) {
+			pix_fmt_target = ::streamfx::ffmpeg::tools::get_least_lossy_format(formats, pix_fmt_source);
 		} else { // If there are no supported formats, just pass in the current one.
 			pix_fmt_target = pix_fmt_source;
 		}
@@ -505,9 +477,11 @@ std::shared_ptr<AVFrame> ffmpeg_instance::pop_free_frame()
 			frame = _hwinst->allocate_frame(_context->hw_frames_ctx);
 		} else {
 			frame = std::shared_ptr<AVFrame>(av_frame_alloc(), [](AVFrame* frame) {
-				av_frame_unref(frame);
 				av_frame_free(&frame);
 			});
+
+			if (!frame)
+				throw std::bad_alloc();
 
 			frame->width  = _context->width;
 			frame->height = _context->height;
@@ -578,13 +552,14 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 	}
 
 	if (!_have_first_frame) {
-		if (_codec->id == AV_CODEC_ID_H264) {
+		if (_codec->id == AV_CODEC_ID_H264 || _codec->id == AV_CODEC_ID_HEVC) {
 			uint8_t*    tmp_packet;
 			uint8_t*    tmp_header;
 			uint8_t*    tmp_sei;
 			std::size_t sz_packet, sz_header, sz_sei;
 
-			obs_extract_avc_headers(_packet->data, static_cast<size_t>(_packet->size), &tmp_packet, &sz_packet, &tmp_header, &sz_header, &tmp_sei, &sz_sei);
+			auto extract_headers = _codec->id == AV_CODEC_ID_H264 ? obs_extract_avc_headers : obs_extract_hevc_headers;
+			extract_headers(_packet->data, static_cast<size_t>(_packet->size), &tmp_packet, &sz_packet, &tmp_header, &sz_header, &tmp_sei, &sz_sei);
 
 			if (sz_header) {
 				_extra_data.resize(sz_header);
@@ -596,15 +571,10 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 				std::memcpy(_sei_data.data(), tmp_sei, sz_sei);
 			}
 
-			// Not required, we only need the Extra Data and SEI Data anyway.
-			//std::memcpy(_current_packet.data, tmp_packet, sz_packet);
-			//_current_packet.size = static_cast<int>(sz_packet);
-
 			bfree(tmp_packet);
 			bfree(tmp_header);
 			bfree(tmp_sei);
-		} else if (_codec->id == AV_CODEC_ID_HEVC) {
-			hevc::extract_header_sei(_packet->data, static_cast<size_t>(_packet->size), _extra_data, _sei_data);
+
 		} else if (_context->extradata != nullptr) {
 			_extra_data.resize(static_cast<size_t>(_context->extradata_size));
 			std::memcpy(_extra_data.data(), _context->extradata, static_cast<size_t>(_context->extradata_size));
@@ -635,7 +605,7 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 		if (side_data.type == AV_PKT_DATA_NEW_EXTRADATA) {
 			_extra_data.resize(side_data.size);
 			std::memcpy(_extra_data.data(), side_data.data, side_data.size);
-		} else if (side_data.type == AV_PKT_DATA_QUALITY_STATS) {
+		} else if (side_data.type == AV_PKT_DATA_QUALITY_STATS && side_data.size > sizeof(uint32_t)) {
 			// Decisions based on picture type, if present.
 			switch (side_data.data[sizeof(uint32_t)]) {
 			case AV_PICTURE_TYPE_I: // I-Frame
@@ -675,8 +645,12 @@ int ffmpeg_instance::receive_packet(bool* received_packet, struct encoder_packet
 		}
 	}
 
-	// Push free frame back into pool.
-	push_free_frame(pop_used_frame());
+	// Delayed encoders can retain a reference even after returning a packet.
+	if (!_used_frames.empty()) {
+		auto frame = pop_used_frame();
+		if (av_frame_is_writable(frame.get()))
+			push_free_frame(frame);
+	}
 
 	return res;
 }
@@ -723,7 +697,7 @@ bool ffmpeg_instance::encode_avframe(std::shared_ptr<AVFrame> frame, encoder_pac
 				}
 				eagain_is_stupid = true;
 				break;
-			case AVERROR(EOF):
+			case AVERROR_EOF:
 				DLOG_ERROR("Skipped frame due to end of stream.");
 				sent_frame = true;
 				break;
@@ -739,7 +713,7 @@ bool ffmpeg_instance::encode_avframe(std::shared_ptr<AVFrame> frame, encoder_pac
 			case 0:
 				recv_packet = true;
 				break;
-			case AVERROR(EOF):
+			case AVERROR_EOF:
 				DLOG_ERROR("Received end of file.");
 				recv_packet = true;
 				break;
@@ -1000,6 +974,7 @@ void ffmpeg_factory::get_defaults2(obs_data_t* settings)
 		// FFmpeg
 		obs_data_set_default_string(settings, ST_KEY_FFMPEG_CUSTOMSETTINGS, "");
 		obs_data_set_default_int(settings, ST_KEY_FFMPEG_THREADS, 0);
+		obs_data_set_default_int(settings, ST_KEY_FFMPEG_FRAMERATE, 1);
 		obs_data_set_default_int(settings, ST_KEY_FFMPEG_GPU, -1);
 	}
 }

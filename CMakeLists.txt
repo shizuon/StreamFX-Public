@@ -237,25 +237,17 @@ version(PARSE _VERSION "${_VERSION}" REQUIRE "PATCH;TWEAK")
 
 # Allow manual overrides of the detected version.
 if(NOT ("${${PREFIX}VERSION}" STREQUAL ""))
-	version(PARSE _VERSION_CFG "${${PREFIX}VERSION}" REQUIRE "PATCH;TWEAK")
-	if("${_VERSION_CFG_BUILD}" STREQUAL "")
-		set(_VERSION_CFG_BUILD "${_VERSION_BUILD}")
+	version(PARSE _VERSION "${${PREFIX}VERSION}" REQUIRE "PATCH;TWEAK")
+	if(_VERSION_ERROR)
+		message(FATAL_ERROR "${_VERSION_ERROR}")
 	endif()
-	version(GENERATE _VERSION COMPRESS
-		MAJOR "${_VERSION_CFG_MAJOR}"
-		MINOR "${_VERSION_CFG_MINOR}"
-		PATCH "${_VERSION_CFG_PATCH}"
-		TWEAK "${_VERSION_CFG_TWEAK}"
-		PRERELEASE "${_VERSION_CFG_PRERELEASE}"
-		BUILD "${_VERSION_CFG_BUILD}"
-	)
 endif()
 
 set(_VERSION_THIN "${_VERSION_MAJOR}.${_VERSION_MINOR}.${_VERSION_PATCH}")
 if(NOT (_VERSION_PRERELEASE STREQUAL ""))
 	set(_VERSION_THIN "${_VERSION_THIN}${_VERSION_PRERELEASE}${_VERSION_TWEAK}")
 endif()
-if(NOT (VERSION_COMMIT STREQUAL ""))
+if(_VERSION_BUILD)
 	set(_VERSION_THIN "${_VERSION_THIN}-${_VERSION_BUILD}")
 endif()
 
@@ -343,8 +335,8 @@ project(
 	DESCRIPTION "Additional sources, filters, transitions and encoders for OBS Studio."
 	HOMEPAGE_URL "https://streamfx.xaymar.com/"
 )
-set(PROJECT_IDENTIFER "com.xaymar.StreamFX.obs")
-set(PROJECT_TITLE "StreamFX (for OBS Studio)")
+set(PROJECT_IDENTIFER "io.github.shizuon.StreamFX")
+set(PROJECT_TITLE "StreamFX (Community build for OBS Studio)")
 set(PROJECT_AUTHORS "Michael Fabian 'Xaymar' Dirks <info@xaymar.com>")
 set(PROJECT_COPYRIGHT "2017 - 2022, Michael Fabian Dirks. All Rights Reserved")
 set(PROJECT_TRADEMARKS "")
@@ -392,7 +384,9 @@ set_property(GLOBAL PROPERTY AUTOGEN_SOURCE_GROUP "User-Interface Files/Generate
 ################################################################################
 
 #- OBS: Library
-if(STANDALONE)
+if(STANDALONE AND OBS_SOURCE_DIR)
+	include(obs-release)
+elseif(STANDALONE)
 	find_package("libobs" REQUIRED CONFIG)
 elseif(NOT TARGET OBS::libobs)
 	# Add the missing OBS::libobs alias target if possible.
@@ -415,7 +409,7 @@ if(D_PLATFORM_MAC)
 endif()
 
 #- OBS: Front-End API
-if(STANDALONE)
+if(STANDALONE AND NOT TARGET OBS::obs-frontend-api)
 	find_package("obs-frontend-api" CONFIG)
 	set(obs-frontend-api_FOUND "${obs-frontend-api_FOUND}")
 elseif(TARGET obs-frontend-api)
@@ -516,7 +510,7 @@ function(streamfx_add_library TARGET_NAME TARGET_TYPE)
 		)
 
 		# - Treat Warnings as Errors
-		target_compile_options(${TARGET_NAME} PRIVATE "/Wall")
+		target_compile_options(${TARGET_NAME} PRIVATE "/W4" "/utf-8")
 
 		# - Explicitly disable treating all Warnings as Errors
 		target_compile_options(${TARGET_NAME} PRIVATE "/WX-")
@@ -1009,13 +1003,6 @@ if(D_PLATFORM_WINDOWS) # Windows-exclusive
 		"${PROJECT_BINARY_DIR}/version.rc"
 	)
 endif()
-set_target_properties(StreamFX PROPERTIES
-	# Version
-	MACHO_COMPATIBILITY_VERSION ${_VERSION_MAJOR}.${_VERSION_MINOR}
-	SOVERSION ${_VERSION_MAJOR}.${_VERSION_MINOR}
-	MACHO_CURRENT_VERSION ${PROJECT_VERSION}
-	VERSION ${PROJECT_VERSION}
-)
 
 ################################################################################
 # Add Core
@@ -1398,22 +1385,8 @@ target_sources(StreamFX PRIVATE ${PROJECT_DATA} ${PROJECT_MEDIA})
 
 if(STANDALONE)
 	if(D_PLATFORM_WINDOWS)
-		install(
-			TARGETS StreamFX
-			RUNTIME DESTINATION "obs-plugins/${D_PLATFORM_BITS}bit/" COMPONENT StreamFX
-			LIBRARY DESTINATION "obs-plugins/${D_PLATFORM_BITS}bit/" COMPONENT StreamFX
-		)
-		install(
-			DIRECTORY "data/"
-			DESTINATION "data/obs-plugins/StreamFX/"
-		)
-		if(MSVC)
-			install(
-				FILES $<TARGET_PDB_FILE:StreamFX>
-				DESTINATION "obs-plugins/${D_PLATFORM_BITS}bit/"
-				OPTIONAL
-			)
-		endif()
+		install(TARGETS StreamFX DESTINATION "StreamFX" COMPONENT StreamFX)
+		install(DIRECTORY "data/" DESTINATION "StreamFX/data" COMPONENT StreamFX)
 	elseif(D_PLATFORM_LINUX)
 		if(STRUCTURE_PACKAGEMANAGER)
 			install(
@@ -1453,7 +1426,7 @@ if(STANDALONE)
 		set(MACOSX_BUNDLE_ICON_FILE "icon.png")
 		set(MACOSX_BUNDLE_VERSION_STRING "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}")
 		set(MACOSX_BUNDLE_LONG_VERSION_STRING "${_VERSION}")
-		set(MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+		set(MACOSX_BUNDLE_SHORT_VERSION_STRING "${MACOSX_BUNDLE_VERSION_STRING}")
 		set_target_properties(StreamFX PROPERTIES
 			BUNDLE ON
 			BUNDLE_EXTENSION "plugin"

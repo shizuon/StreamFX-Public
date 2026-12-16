@@ -9,7 +9,6 @@
 #include "configuration.hpp"
 #include "obs/obs-tools.hpp"
 #include "plugin.hpp"
-#include "ui/ui-obs-browser-widget.hpp"
 
 #include "warning-disable.hpp"
 #include <string_view>
@@ -31,14 +30,12 @@ constexpr std::string_view _i18n_menu_about   = "UI.Menu.About";
 constexpr std::string_view _cfg_have_shown_about = "UI.HaveShownAboutStreamFX";
 
 // URLs
-constexpr std::string_view _url_support = "https://s.xaymar.com/streamfx-dc-support";
-constexpr std::string_view _url_wiki    = "https://github.com/Xaymar/obs-StreamFX/wiki";
-constexpr std::string_view _url_website = "https://streamfx.xaymar.com";
+constexpr std::string_view _url_support = "https://github.com/shizuon/StreamFX-Public/releases";
+constexpr std::string_view _url_wiki    = "https://github.com/Vhonowslend/StreamFX-Public/wiki";
+constexpr std::string_view _url_website = "https://github.com/shizuon/StreamFX-Public";
 constexpr std::string_view _url_discord = "https://s.xaymar.com/streamfx-dc";
 constexpr std::string_view _url_twitter = "https://s.xaymar.com/streamfx-tw";
 constexpr std::string_view _url_youtube = "https://s.xaymar.com/streamfx-yt";
-
-static std::shared_ptr<streamfx::ui::obs_browser_cef> _obs_browser_cef;
 
 inline void qt_init_resource()
 {
@@ -105,14 +102,6 @@ void streamfx::ui::handler::on_obs_loaded()
 	// Add our own translation helper to the Qt Application.
 	_translator = new streamfx::ui::translator(this);
 	QCoreApplication::installTranslator(_translator);
-
-	// Pre-load CEF if available.
-	if (streamfx::ui::obs_browser_widget::is_available()) {
-		try {
-			_obs_browser_cef = streamfx::ui::obs_browser_cef::instance();
-		} catch (...) {
-		}
-	}
 
 	// Create the 'About StreamFX' dialog.
 	_about_dialog = new streamfx::ui::about();
@@ -183,7 +172,7 @@ void streamfx::ui::handler::on_obs_loaded()
 
 		// For unknown reasons, the "About StreamFX" menu replaces the OBS about menu.
 		QList<QMenu*> obs_menus = main_widget->menuBar()->findChildren<QMenu*>(QString(), Qt::FindDirectChildrenOnly);
-		if (QMenu* help_menu = obs_menus.at(1); help_menu) {
+		if (QMenu* help_menu = obs_menus.value(1); help_menu) {
 			main_widget->menuBar()->insertAction(help_menu->menuAction(), _menu_action);
 		} else {
 			main_widget->menuBar()->addAction(_menu_action);
@@ -203,9 +192,6 @@ void streamfx::ui::handler::on_obs_loaded()
 
 void streamfx::ui::handler::on_obs_exit()
 {
-	// Release CEF
-	_obs_browser_cef.reset();
-
 	// Remove translator.
 	QCoreApplication::removeTranslator(_translator);
 

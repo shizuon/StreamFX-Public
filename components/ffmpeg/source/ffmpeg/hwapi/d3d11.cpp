@@ -158,8 +158,10 @@ AVBufferRef* d3d11_instance::create_device_context()
 
 	// Then let FFmpeg do the rest for us.
 	int ret = av_hwdevice_ctx_init(dctx_ref);
-	if (ret < 0)
+	if (ret < 0) {
+		av_buffer_unref(&dctx_ref);
 		throw std::runtime_error("Failed to initialize AVHWDeviceContext.");
+	}
 
 	return dctx_ref;
 }
@@ -170,6 +172,9 @@ std::shared_ptr<AVFrame> d3d11_instance::allocate_frame(AVBufferRef* frames)
 
 	// Allocate a frame.
 	auto frame = std::shared_ptr<AVFrame>(av_frame_alloc(), [](AVFrame* frame) { av_frame_free(&frame); });
+
+	if (!frame)
+		throw std::bad_alloc();
 
 	// Create the necessary buffers.
 	if (av_hwframe_get_buffer(frames, frame.get(), 0) < 0) {
@@ -199,7 +204,7 @@ void d3d11_instance::copy_from_obs(AVBufferRef*, uint32_t handle, uint64_t lock_
 	}
 
 	// Attempt to acquire texture lock.
-	if (FAILED(mutex->AcquireSync(lock_key, 1000))) {
+	if (mutex->AcquireSync(lock_key, 1000) != S_OK) {
 		throw std::runtime_error("Failed to acquire lock on input texture.");
 	}
 
@@ -214,13 +219,10 @@ void d3d11_instance::copy_from_obs(AVBufferRef*, uint32_t handle, uint64_t lock_
 	input->SetEvictionPriority(evict);
 
 	// Release the acquired lock.
-	if (FAILED(mutex->ReleaseSync(lock_key))) {
+	if (FAILED(mutex->ReleaseSync(*next_lock_key))) {
 		throw std::runtime_error("Failed to release lock on input texture.");
 	}
 
-	// Release the lock on the next texture.
-	// TODO: Determine if this is necessary.
-	mutex->ReleaseSync(*next_lock_key);
 }
 
 std::shared_ptr<AVFrame> d3d11_instance::avframe_from_obs(AVBufferRef* frames, uint32_t handle, uint64_t lock_key, uint64_t* next_lock_key)

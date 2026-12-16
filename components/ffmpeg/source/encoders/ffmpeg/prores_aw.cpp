@@ -53,7 +53,7 @@ void prores_aw::properties(ffmpeg_factory* factory, ffmpeg_instance* instance, o
 {
 	if (!instance) {
 		auto p = obs_properties_add_list(props, S_CODEC_PRORES_PROFILE, D_TRANSLATE(S_CODEC_PRORES_PROFILE), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-		for (auto ptr = factory->get_avcodec()->profiles; ptr->profile != FF_PROFILE_UNKNOWN; ptr++) {
+		for (auto ptr = factory->get_avcodec()->profiles; ptr && ptr->profile != AV_PROFILE_UNKNOWN; ptr++) {
 			obs_property_list_add_int(p, profile_to_name(ptr), static_cast<int64_t>(ptr->profile));
 		}
 	} else {
@@ -73,7 +73,7 @@ void prores_aw::log(ffmpeg_factory* factory, ffmpeg_instance* instance, obs_data
 	DLOG_INFO("[%s]   Apple ProRes:", factory->get_avcodec()->name);
 	::streamfx::ffmpeg::tools::print_av_option_string(instance->get_avcodeccontext(), "profile", "    Profile", [&factory](int64_t v) {
 		int val = static_cast<int>(v);
-		for (auto ptr = factory->get_avcodec()->profiles; (ptr->profile != FF_PROFILE_UNKNOWN) && (ptr != nullptr); ptr++) {
+		for (auto ptr = factory->get_avcodec()->profiles; ptr && ptr->profile != AV_PROFILE_UNKNOWN; ptr++) {
 			if (ptr->profile == val) {
 				return std::string(profile_to_name(ptr));
 			}

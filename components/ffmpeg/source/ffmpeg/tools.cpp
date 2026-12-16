@@ -114,6 +114,15 @@ video_format tools::avpixelformat_to_obs_videoformat(AVPixelFormat v)
 	return VIDEO_FORMAT_NONE;
 }
 
+const AVPixelFormat* tools::get_supported_pixel_formats(const AVCodec* codec)
+{
+	const void* formats = nullptr;
+	int result = avcodec_get_supported_config(nullptr, codec, AV_CODEC_CONFIG_PIX_FORMAT, 0, &formats, nullptr);
+	if (result < 0)
+		throw std::runtime_error(get_error_description(result));
+	return static_cast<const AVPixelFormat*>(formats);
+}
+
 AVPixelFormat tools::get_least_lossy_format(const AVPixelFormat* haystack, AVPixelFormat needle)
 {
 	int data_loss = 0;
@@ -188,15 +197,7 @@ AVColorTransferCharacteristic streamfx::ffmpeg::tools::obs_to_av_color_transfer_
 const char* tools::avoption_name_from_unit_value(const void* obj, std::string_view unit, int64_t value)
 {
 	for (const AVOption* opt = nullptr; (opt = av_opt_next(obj, opt)) != nullptr;) {
-		// Skip all irrelevant options.
-		if (!opt->unit)
-			continue;
-		if (opt->unit != unit)
-			continue;
-		if (opt->name == unit)
-			continue;
-
-		if (opt->default_val.i64 == value)
+		if (opt->type == AV_OPT_TYPE_CONST && opt->unit && opt->unit == unit && opt->default_val.i64 == value)
 			return opt->name;
 	}
 	return nullptr;
@@ -211,77 +212,39 @@ bool tools::avoption_exists(const void* obj, std::string_view name)
 	return false;
 }
 
-void tools::avoption_list_add_entries(const void* obj, std::string_view unit, std::function<void(const AVOption*)> inserter)
+void tools::avoption_list_add_entries(void* obj, const char* name, std::function<void(const AVOption*)> inserter)
 {
+	// The option and its constants can have different names (e.g. CineForm quality uses unit "q").
+	const AVOption* option = av_opt_find(obj, name, nullptr, 0, 0);
+	if (!option || !option->unit)
+		return;
+
+	const std::string_view unit = option->unit;
 	for (const AVOption* opt = nullptr; (opt = av_opt_next(obj, opt)) != nullptr;) {
-		// Skip all irrelevant options.
-		if (!opt->unit)
-			continue;
-		if (opt->unit != unit)
-			continue;
-		if (opt->name == unit)
-			continue;
-
-		// Skip any deprecated options.
-		if (opt->flags & AV_OPT_FLAG_DEPRECATED)
-			continue;
-
-		if (inserter) {
+		if (opt->type == AV_OPT_TYPE_CONST && opt->unit && opt->unit == unit && !(opt->flags & AV_OPT_FLAG_DEPRECATED))
 			inserter(opt);
-		} else {
-			break;
-		}
 	}
 }
 
 bool tools::can_hardware_encode(const AVCodec* codec)
 {
-	AVPixelFormat hardware_formats[] = {AV_PIX_FMT_D3D11};
-
-	for (const AVPixelFormat* fmt = codec->pix_fmts; (fmt != nullptr) && (*fmt != AV_PIX_FMT_NONE); fmt++) {
-		for (auto cmp : hardware_formats) {
-			if (*fmt == cmp) {
-				return true;
-			}
-		}
+	for (auto fmt = get_supported_pixel_formats(codec); fmt && *fmt != AV_PIX_FMT_NONE; ++fmt) {
+		if (*fmt == AV_PIX_FMT_D3D11)
+			return true;
 	}
 	return false;
 }
 
 std::vector<AVPixelFormat> tools::get_software_formats(const AVPixelFormat* list)
 {
-	constexpr AVPixelFormat hardware_formats[] = {
-#if FF_API_VAAPI
-		AV_PIX_FMT_VAAPI_MOCO,
-		AV_PIX_FMT_VAAPI_IDCT,
-#endif
-		AV_PIX_FMT_VAAPI,
-		AV_PIX_FMT_DXVA2_VLD,
-		AV_PIX_FMT_VDPAU,
-		AV_PIX_FMT_QSV,
-		AV_PIX_FMT_MMAL,
-		AV_PIX_FMT_D3D11VA_VLD,
-		AV_PIX_FMT_CUDA,
-		AV_PIX_FMT_XVMC,
-		AV_PIX_FMT_VIDEOTOOLBOX,
-		AV_PIX_FMT_MEDIACODEC,
-		AV_PIX_FMT_D3D11,
-	};
-
-	std::vector<AVPixelFormat> fmts;
-	for (auto fmt = list; fmt && (*fmt != AV_PIX_FMT_NONE); fmt++) {
-		bool is_blacklisted = false;
-		for (auto blacklisted : hardware_formats) {
-			if (*fmt == blacklisted)
-				is_blacklisted = true;
-		}
-		if (!is_blacklisted)
-			fmts.push_back(*fmt);
+	std::vector<AVPixelFormat> formats;
+	for (auto fmt = list; fmt && *fmt != AV_PIX_FMT_NONE; ++fmt) {
+		auto desc = av_pix_fmt_desc_get(*fmt);
+		if (desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL))
+			formats.push_back(*fmt);
 	}
-
-	fmts.push_back(AV_PIX_FMT_NONE);
-
-	return fmts;
+	formats.push_back(AV_PIX_FMT_NONE);
+	return formats;
 }
 
 void tools::context_setup_from_obs(const video_output_info* voi, AVCodecContext* context)
@@ -291,7 +254,6 @@ void tools::context_setup_from_obs(const video_output_info* voi, AVCodecContext*
 	context->height = static_cast<int>(voi->height);
 
 	// Framerate
-	context->ticks_per_frame = 1;
 	context->framerate.num = context->time_base.den = static_cast<int>(voi->fps_num);
 	context->framerate.den = context->time_base.num = static_cast<int>(voi->fps_den);
 
@@ -425,20 +387,11 @@ void tools::print_av_option_string2(AVCodecContext* ctx_codec, void* ctx_option,
 		std::string name = "<Unknown>";
 
 		// Find the unit for the option.
-		auto* opt = av_opt_find(ctx_option, option.data(), nullptr, 0, AV_OPT_SEARCH_CHILDREN);
+		void* owner = nullptr;
+		auto* opt = av_opt_find2(ctx_option, option.data(), nullptr, 0, AV_OPT_SEARCH_CHILDREN, &owner);
 		if (opt && opt->unit) {
-			for (auto* opt_test = opt; (opt_test = av_opt_next(ctx_option, opt_test)) != nullptr;) {
-				// Skip this entry if the unit doesn't match.
-				if ((opt_test->unit == nullptr) || (strcmp(opt_test->unit, opt->unit) != 0)) {
-					continue;
-				}
-
-				// Assign correct name if we found one.
-				if (opt_test->default_val.i64 == v) {
-					name = opt_test->name;
-					break;
-				}
-			}
+			if (auto value_name = avoption_name_from_unit_value(owner, opt->unit, v))
+				name = value_name;
 
 			if (decoder) {
 				name = decoder(v, name);
