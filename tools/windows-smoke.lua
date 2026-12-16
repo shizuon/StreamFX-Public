@@ -36,6 +36,7 @@ function script_load()
     settings = obs.obs_data_create()
     obs.obs_data_set_int(settings, "Camera.Mode", 0) -- Orthographic
     obs.obs_data_set_double(settings, "Scale.X", 50)
+    obs.obs_data_set_bool(settings, "Mipmapping", true)
     local filter = obs.obs_source_create_private("streamfx-filter-transform", "Half width", settings)
     obs.obs_data_release(settings)
     assert(filter, "Could not create the StreamFX 3D Transform filter")

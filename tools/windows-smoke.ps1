@@ -100,7 +100,8 @@ FilePath=$($evidence.Replace('\', '/'))
     }
     $obs = [Diagnostics.Process]::Start($start)
     $failure = "Failed to initialize video|Failed to load core OBS modules|Failed to create source '(Red|Half width)'|" +
-        '\[Lua: windows-smoke\.lua\] (Error|Failed)|\[StreamFX\] (Initializer threw|Finalizer threw|Unexpected exception)'
+        '\[Lua: windows-smoke\.lua\] (Error|Failed)|\[StreamFX\] (Initializer threw|Finalizer threw|Unexpected exception)|' +
+        'gs_samplerstate_destroy: called while not in a graphics context|missing (vertex|pixel) shader!'
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
     do {
         if ($obs.HasExited) { throw "OBS exited before the screenshot (code $($obs.ExitCode))" }

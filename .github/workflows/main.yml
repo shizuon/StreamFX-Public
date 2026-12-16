@@ -104,13 +104,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $bytes = [IO.File]::ReadAllBytes("$PWD/dist/StreamFX/StreamFX.dll")
+          Compress-Archive -Path dist/* -DestinationPath StreamFX-${{ matrix.platform }}.zip
+          Expand-Archive -Path StreamFX-${{ matrix.platform }}.zip -DestinationPath unpacked
+          $bytes = [IO.File]::ReadAllBytes("$PWD/unpacked/StreamFX/StreamFX.dll")
           $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
           if ($machine -ne 0x8664) { throw "Expected x64 machine type" }
           foreach ($v in @($env:OBS_VERSION, $env:OBS_BETA)) {
-            ./tools/windows-smoke.ps1 -ObsRoot "sdk/$v" -PluginRoot "dist/StreamFX"
+            ./tools/windows-smoke.ps1 -ObsRoot "sdk/$v" -PluginRoot "unpacked/StreamFX"
           }
-          Compress-Archive -Path dist/* -DestinationPath StreamFX-${{ matrix.platform }}.zip
       - uses: actions/upload-artifact@v4
         with:
           name: StreamFX-${{ matrix.platform }}
