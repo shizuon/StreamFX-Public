@@ -151,7 +151,8 @@ FilePath=$($evidence.Replace('\', '/'))
     if ($content -match $failure) { throw "OBS smoke failed: $($Matches[0])" }
     foreach ($marker in @(
         'Portable mode: true', 'Loading up D3D11 on adapter', 'D3D11 loaded successfully',
-        '[StreamFX] Loaded Version', 'StreamFX smoke: streamfx-filter-transform attached',
+        '[StreamFX] Loaded Version', 'streamfx-prores_aw', 'streamfx-cfhd', 'streamfx-dnxhd',
+        'StreamFX smoke: streamfx-filter-transform attached',
         'Saved screenshot to', '==== Shutting down', '[StreamFX] Unloaded Version'
     )) {
         if (-not $content.Contains($marker)) { throw "Missing OBS log entry: $marker" }

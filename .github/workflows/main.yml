@@ -58,8 +58,9 @@ jobs:
             if (!(Test-Path "sdk/$v/bin/64bit/obs64.exe")) { throw "Missing OBS $v" }
           }
           cmake -S . -B build -G "Visual Studio 18 2026" -A x64 "-DVERSION=$env:STREAMFX_VERSION" `
-            -DOBS_SOURCE_DIR:PATH=sdk/obs "-DOBS_RUNTIME_DIR:PATH=sdk/$env:OBS_VERSION/bin/64bit" `
-            -DDepsPath:PATH=sdk/deps -DQt_DIR:PATH=sdk/qt -DTARGET_X86_64_V2_EX=OFF -DTARGET_X86_64_V2=OFF
+            "-DOBS_SOURCE_DIR:PATH=$PWD/sdk/obs" "-DOBS_RUNTIME_DIR:PATH=$PWD/sdk/$env:OBS_VERSION/bin/64bit" `
+            "-DDepsPath:PATH=$PWD/sdk/deps" "-DQt_DIR:PATH=$PWD/sdk/qt" -DCMAKE_REQUIRE_FIND_PACKAGE_FFmpeg=ON `
+            -DTARGET_X86_64_V2_EX=OFF -DTARGET_X86_64_V2=OFF
       - name: Prepare OBS and SDK for Apple Silicon
         if: runner.os == 'macOS'
         shell: bash
@@ -74,8 +75,8 @@ jobs:
           done
           cmake -S . -B build -DVERSION="$STREAMFX_VERSION" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DOBS_SOURCE_DIR:PATH=sdk/obs -DOBS_RUNTIME_DIR:PATH="sdk/$OBS_VERSION/OBS.app/Contents/Frameworks" \
-            -DDepsPath:PATH=sdk/deps -DQt_DIR:PATH=sdk/qt
+            -DOBS_SOURCE_DIR:PATH="$PWD/sdk/obs" -DOBS_RUNTIME_DIR:PATH="$PWD/sdk/$OBS_VERSION/OBS.app/Contents/Frameworks" \
+            -DDepsPath:PATH="$PWD/sdk/deps" -DQt_DIR:PATH="$PWD/sdk/qt" -DCMAKE_REQUIRE_FIND_PACKAGE_FFmpeg=ON
       - name: Build and stage
         shell: bash
         run: |
