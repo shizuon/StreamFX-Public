@@ -9,7 +9,7 @@ list(APPEND CMAKE_MESSAGE_INDENT "[${PROJECT_NAME}] ")
 streamfx_add_component("Auto-Framing"
 	RESOLVER streamfx_auto_framing_resolver
 )
-streamfx_add_component_dependency("NVIDIA" OPTIONAL)
+streamfx_add_component_dependency("NVIDIA")
 
 function(streamfx_auto_framing_resolver)
 	# Providers

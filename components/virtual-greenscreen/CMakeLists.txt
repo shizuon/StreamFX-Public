@@ -9,7 +9,7 @@ list(APPEND CMAKE_MESSAGE_INDENT "[${PROJECT_NAME}] ")
 streamfx_add_component(${PROJECT_NAME}
 	RESOLVER streamfx_virtual_greenscreen_resolver
 )
-streamfx_add_component_dependency("NVIDIA" OPTIONAL)
+streamfx_add_component_dependency("NVIDIA")
 
 function(streamfx_virtual_greenscreen_resolver)
 	# Providers

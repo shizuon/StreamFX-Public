@@ -9,7 +9,7 @@ list(APPEND CMAKE_MESSAGE_INDENT "[${PROJECT_NAME}] ")
 streamfx_add_component("Denoising"
 	RESOLVER streamfx_denoising_resolver
 )
-streamfx_add_component_dependency("NVIDIA" OPTIONAL)
+streamfx_add_component_dependency("NVIDIA")
 
 function(streamfx_denoising_resolver)
 	# Providers

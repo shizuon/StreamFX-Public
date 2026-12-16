@@ -9,41 +9,4 @@ list(APPEND CMAKE_MESSAGE_INDENT "[${PROJECT_NAME}] ")
 streamfx_add_component("NVIDIA")
 if(NOT D_PLATFORM_WINDOWS)
     streamfx_disable_component("NVIDIA" REASON "NVIDIA integration requires Windows with Direct3D 11.")
-    return()
 endif()
-
-#- NVIDIA Audio Effects SDK
-if(NOT TARGET NVIDIA::AFX)
-    add_library(NVIDIA::AFX IMPORTED INTERFACE)
-    target_include_directories(NVIDIA::AFX
-        INTERFACE
-            "${StreamFX_SOURCE_DIR}/third-party/nvidia-maxine-afx-sdk/nvafx/include/"
-    )
-endif()
-
-#- NVIDIA Augmented Reality SDK
-if(NOT TARGET NVIDIA::AR)
-    add_library(NVIDIA::AR IMPORTED INTERFACE)
-    target_include_directories(NVIDIA::AR
-        INTERFACE
-            "${StreamFX_SOURCE_DIR}/third-party/nvidia-maxine-ar-sdk/nvar/include/"
-            "${StreamFX_SOURCE_DIR}/third-party/nvidia-maxine-ar-sdk/nvar/src/"
-    )
-endif()
-
-#- NVIDIA Video Effects SDK
-if(NOT TARGET NVIDIA::VFX)
-    add_library(NVIDIA::VFX IMPORTED INTERFACE)
-    target_include_directories(NVIDIA::VFX
-        INTERFACE
-            "${StreamFX_SOURCE_DIR}/third-party/nvidia-maxine-vfx-sdk/nvvfx/include/"
-            "${StreamFX_SOURCE_DIR}/third-party/nvidia-maxine-vfx-sdk/nvvfx/src/"
-    )
-endif()
-
-target_link_libraries(${COMPONENT_TARGET}
-    PRIVATE
-        NVIDIA::AFX
-        NVIDIA::AR
-        NVIDIA::VFX
-)

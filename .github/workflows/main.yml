@@ -40,9 +40,6 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 cmake/version third-party/nlohmann-json
-          if [[ "$RUNNER_OS" = Windows ]]; then
-            git submodule update --init --depth 1 third-party/nvidia-maxine-{ar,afx,vfx}-sdk
-          fi
           mkdir -p sdk/{obs,deps,qt}
           curl -fsSL --retry 3 "https://github.com/obsproject/obs-studio/archive/refs/tags/$OBS_VERSION.tar.gz" |
             tar -xz --strip-components=1 -C sdk/obs

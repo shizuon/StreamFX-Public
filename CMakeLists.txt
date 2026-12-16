@@ -237,7 +237,8 @@ version(PARSE _VERSION "${_VERSION}" REQUIRE "PATCH;TWEAK")
 
 # Allow manual overrides of the detected version.
 if(NOT ("${${PREFIX}VERSION}" STREQUAL ""))
-	version(PARSE _VERSION "${${PREFIX}VERSION}" REQUIRE "PATCH;TWEAK")
+	set(_VERSION "${${PREFIX}VERSION}")
+	version(PARSE _VERSION "${_VERSION}" REQUIRE "PATCH;TWEAK")
 	if(_VERSION_ERROR)
 		message(FATAL_ERROR "${_VERSION_ERROR}")
 	endif()
